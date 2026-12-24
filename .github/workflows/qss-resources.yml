@@ -11,15 +11,16 @@ jobs:
       fail-fast: false
       matrix:
         network: [aprox13, aprox21]
-        variant: [scratch, width, combined]
+        variant: [pivot, reuse, fixed, stride]
     env:
-      SCRATCH: 02cfb21211d2ffb6de1285ce0fa8d6245eb9281a
-      WIDTH: 14fcd71bd1e82da9f3e81e7a5cf3f361c7855b42
-      COMBINED: 9aa78cd1ba7f74465d840f5518be0e1d16394275
+      PIVOT: 486d8fc2e05db307c647a6d0797ea8f90d57398f
+      REUSE: 921b697aaa3bceff50958e2d74ede7cb4ffe72c0
+      FIXED: 28dd093fbcd9c3f448970041952caf8c61c20786
+      STRIDE: 60577fabb021d6de8e2fc71e6e9aeca312433a40
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ matrix.variant == 'scratch' && env.SCRATCH || matrix.variant == 'width' && env.WIDTH || env.COMBINED }}
+          ref: ${{ matrix.variant == 'pivot' && env.PIVOT || matrix.variant == 'reuse' && env.REUSE || matrix.variant == 'fixed' && env.FIXED || env.STRIDE }}
       - run: git init external/amrex && git -C external/amrex fetch --depth=1 https://github.com/AMReX-Codes/amrex.git 9f4dc561796f0fa78c1eda73520f753be8c2a667 && git -C external/amrex checkout FETCH_HEAD
       - run: .github/workflows/dependencies/dependencies_nvcc.sh 12.9
       - run: |
@@ -29,3 +30,21 @@ jobs:
           export NVCC_APPEND_FLAGS="--resource-usage"
           make -j4 NETWORK_DIR=${{ matrix.network }} INTEGRATOR_DIR=QSS USE_CUDA=TRUE CUDA_ARCH=80 COMP=gnu USE_MPI=FALSE
           cuobjdump --dump-resource-usage ./main*.ex
+  gnu:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        ref: [921b697aaa3bceff50958e2d74ede7cb4ffe72c0, 28dd093fbcd9c3f448970041952caf8c61c20786, 60577fabb021d6de8e2fc71e6e9aeca312433a40]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+      - run: |
+          git init external/amrex && git -C external/amrex fetch --depth=1 https://github.com/AMReX-Codes/amrex.git 9f4dc561796f0fa78c1eda73520f753be8c2a667 && git -C external/amrex checkout FETCH_HEAD
+          export AMREX_HOME=$PWD/external/amrex
+          cd unit_test/burn_cell
+          make -j4 NETWORK_DIR=aprox13 INTEGRATOR_DIR=QSS
+          ./main3d.gnu.ex inputs_aprox13 amrex.fpe_trap_{invalid,zero,overflow}=1 > normal.out
+          ./main3d.gnu.ex inputs_aprox13_mott integrator.ode_max_steps=3000 amrex.fpe_trap_{invalid,zero,overflow}=1 > mott.out
+          for f in normal.out mott.out; do echo "$f"; base64 -w100 "$f"; echo end-output; done
+          ./main3d.gnu.ex inputs_aprox13 unit_test.nsteps=1 unit_test.tmax=1.e-6 integrator.ode_max_steps=1 integrator.dt_init_fraction=1 amrex.fpe_trap_{invalid,zero,overflow}=1
