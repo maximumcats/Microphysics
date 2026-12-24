@@ -1,0 +1,12 @@
+--- a/integration/QSS/actual_integrator.H
++++ b/integration/QSS/actual_integrator.H
+@@ -376,0 +377,3 @@
++        }
++        if (fastest * h < qss_relaxation_threshold) {
++            return;
+@@ -377,0 +381 @@
++
+@@ -399 +403,2 @@
+-                const auto speed = rx[r].project(vec[r]);
++                // Before the first projection the direction is still nu.
++                const auto speed = rank == 0 ? rx[r].speed : rx[r].project(vec[r]);
