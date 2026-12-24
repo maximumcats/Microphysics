@@ -1,0 +1,38 @@
+name: QSS resources
+on:
+  push:
+    branches: [research/qss-resources]
+permissions:
+  contents: read
+jobs:
+  cuda:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        network: [aprox13, aprox21]
+        solver: [QSS, VODE]
+    steps:
+      - uses: actions/checkout@v7
+      - run: git clone --branch development --depth 1 https://github.com/AMReX-Codes/amrex.git external/amrex
+      - run: .github/workflows/dependencies/dependencies_nvcc.sh 12.9
+      - run: |
+          export PATH=/usr/local/cuda/bin:$PATH
+          export AMREX_HOME=$PWD/external/amrex
+          cd unit_test/test_react
+          export NVCC_APPEND_FLAGS="--resource-usage"
+          make -j4 NETWORK_DIR=${{ matrix.network }} INTEGRATOR_DIR=${{ matrix.solver }} USE_CUDA=TRUE CUDA_ARCH=80 COMP=gnu USE_MPI=FALSE
+          cuobjdump --dump-resource-usage ./main*.ex
+  gnu:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          git clone --branch development --depth 1 https://github.com/AMReX-Codes/amrex.git external/amrex
+          export AMREX_HOME=$PWD/external/amrex
+          cd unit_test/burn_cell
+          make -j4 NETWORK_DIR=aprox13 INTEGRATOR_DIR=QSS
+          ./main3d.gnu.ex inputs_aprox13 amrex.fpe_trap_{invalid,zero,overflow}=1 > normal.out
+          ./main3d.gnu.ex inputs_aprox13_mott integrator.ode_max_steps=3000 amrex.fpe_trap_{invalid,zero,overflow}=1 > mott.out
+          for f in normal.out mott.out; do echo "$f"; base64 -w100 "$f"; echo end-output; done
+          ./main3d.gnu.ex inputs_aprox13 unit_test.nsteps=1 unit_test.tmax=1.e-6 integrator.ode_max_steps=1 integrator.dt_init_fraction=1 amrex.fpe_trap_{invalid,zero,overflow}=1
