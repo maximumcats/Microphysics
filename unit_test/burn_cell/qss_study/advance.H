@@ -101,10 +101,10 @@ for (; timestep_iter < integrator_rp::num_timestep_iters; ++timestep_iter) {
                                        std::max(state.xn[j], error_floor));
                 }
             }
-        }
-        if (feedback && err > tolerance) {
-            ok = false;
-            break;
+            // The running maximum cannot recover within this sample.
+            if (feedback && err > tolerance) {
+                ok = false;
+            }
         }
         if (ok) {
             for (int j = 0; j < NumSpec; ++j) {

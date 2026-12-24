@@ -40,8 +40,17 @@ warm). The largest temperature and energy errors were 1.57% and 6.05%.
 The hydrogen-rich aprox21 deck still underestimated Ye by 0.0181. Local
 charge checks do not guarantee accuracy over a whole burn.
 
-Feedback required a median 39,323 RHS calls. The iso7 cool case took
-2,205 outer steps but 483,365 attempted inner updates and 965,047 calls.
+The predictor-corrector discrepancy is a running maximum. Rejecting a
+sample immediately when it crosses tolerance saved 14.9% of feedback RHS
+calls across these 44 runs (5,193,316 to 4,417,748 versus commit 52a8c167).
+Reported endpoints and outer-step counts were unchanged. Median cost was
+35,180.5 calls. The iso7 cool case took 2,205 outer steps, 276,505 attempted
+inner updates and 555,216 calls, down from 965,047.
+
+In a separate trial, reducing wide_stride from 32 to 8 in advance.H caused
+both aprox19 and aprox21 to hit the 3000-step cap on the one-second relax
+test. Keep the longer sampling window for now.
+
 Count retries and sampling when evaluating cost. These checks establish
 endpoint behavior only. The regression limits in check_matrix.py are
 empirical and do not establish convergence, speedup or production readiness.
