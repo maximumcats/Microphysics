@@ -1,0 +1,26 @@
+--- a/integration/QSS/actual_integrator.H
++++ b/integration/QSS/actual_integrator.H
+@@ -113 +113 @@
+-amrex::Real qss_composition_limit ()
++amrex::Real qss_composition_limit (bool midpoint)
+@@ -115 +115 @@
+-    return integrator_rp::call_eos_in_rhs ? 0.006_rt : 0.012_rt;
++    return integrator_rp::call_eos_in_rhs && !midpoint ? 0.006_rt : 0.012_rt;
+@@ -468 +468 @@
+-                amrex::Real dt, amrex::Real& change)
++                amrex::Real dt, amrex::Real& change, bool midpoint = false)
+@@ -471 +471 @@
+-    if (!rates.advance(start, state, dt, change) || change > qss_composition_limit()) {
++    if (!rates.advance(start, state, dt, change) || change > qss_composition_limit(midpoint)) {
+@@ -485 +485 @@
+-    void save (const BurnT& start, const BurnT& state, amrex::Real h)
++    void save (const BurnT& start, const BurnT& state, amrex::Real h, bool midpoint)
+@@ -497 +497 @@
+-        fraction = amrex::max(fraction, total / qss_composition_limit());
++        fraction = amrex::max(fraction, total / qss_composition_limit(midpoint));
+@@ -553 +553 @@
+-        if (qss_trial(rates, start, state, dt, change)) {
++        if (qss_trial(rates, start, state, dt, change, true)) {
+@@ -1068 +1068 @@
+-        history.save(state_0, state, dt_sub);
++        history.save(state_0, state, dt_sub, reactions.count > 0);

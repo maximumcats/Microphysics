@@ -1,0 +1,5 @@
+--- a/integration/QSS/actual_integrator.H
++++ b/integration/QSS/actual_integrator.H
+@@ -121 +121 @@
+-    return (integrator_rp::call_eos_in_rhs ? 0.1_rt : 0.2_rt) * (x + 1.e-4_rt);
++    return (integrator_rp::call_eos_in_rhs ? 0.1_rt : 0.2_rt) * (x + (integrator_rp::call_eos_in_rhs ? 1.e-3_rt : 1.e-4_rt));

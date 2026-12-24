@@ -1,0 +1,5 @@
+--- a/integration/QSS/actual_integrator.H
++++ b/integration/QSS/actual_integrator.H
+@@ -115 +115 @@
+-    return integrator_rp::call_eos_in_rhs ? 0.006_rt : 0.012_rt;
++    return 0.012_rt;
