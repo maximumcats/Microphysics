@@ -11,24 +11,32 @@ jobs:
       fail-fast: false
       matrix:
         network: [aprox13, aprox21]
-        solver: [QSS, VODE]
+        variant: [baseline, predictor, endpoint, VODE]
+    env:
+      BASELINE: e2fd729c680e301aa40c9df5f756ebfe96f18331
+      PREDICTOR: ab3eab00fd00e9c3eb42221394affd164e0f5981
+      ENDPOINT: 63767d7df112dd954df1916c5b9e2dba7148e64a
     steps:
       - uses: actions/checkout@v7
-      - run: git clone --branch development --depth 1 https://github.com/AMReX-Codes/amrex.git external/amrex
+        with:
+          ref: ${{ matrix.variant == 'baseline' && env.BASELINE || matrix.variant == 'predictor' && env.PREDICTOR || env.ENDPOINT }}
+      - run: git init external/amrex && git -C external/amrex fetch --depth=1 https://github.com/AMReX-Codes/amrex.git 9f4dc561796f0fa78c1eda73520f753be8c2a667 && git -C external/amrex checkout FETCH_HEAD
       - run: .github/workflows/dependencies/dependencies_nvcc.sh 12.9
       - run: |
           export PATH=/usr/local/cuda/bin:$PATH
           export AMREX_HOME=$PWD/external/amrex
           cd unit_test/test_react
           export NVCC_APPEND_FLAGS="--resource-usage"
-          make -j4 NETWORK_DIR=${{ matrix.network }} INTEGRATOR_DIR=${{ matrix.solver }} USE_CUDA=TRUE CUDA_ARCH=80 COMP=gnu USE_MPI=FALSE
+          make -j4 NETWORK_DIR=${{ matrix.network }} INTEGRATOR_DIR=${{ matrix.variant == 'VODE' && 'VODE' || 'QSS' }} USE_CUDA=TRUE CUDA_ARCH=80 COMP=gnu USE_MPI=FALSE
           cuobjdump --dump-resource-usage ./main*.ex
   gnu:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: 63767d7df112dd954df1916c5b9e2dba7148e64a
       - run: |
-          git clone --branch development --depth 1 https://github.com/AMReX-Codes/amrex.git external/amrex
+          git init external/amrex && git -C external/amrex fetch --depth=1 https://github.com/AMReX-Codes/amrex.git 9f4dc561796f0fa78c1eda73520f753be8c2a667 && git -C external/amrex checkout FETCH_HEAD
           export AMREX_HOME=$PWD/external/amrex
           cd unit_test/burn_cell
           make -j4 NETWORK_DIR=aprox13 INTEGRATOR_DIR=QSS
