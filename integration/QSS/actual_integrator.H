@@ -106,6 +106,9 @@ amrex::Real alpha (const amrex::Real& r)
 
 #ifdef NEW_NETWORK_IMPLEMENTATION
 constexpr amrex::Real qss_temperature_limit = 0.002_rt;
+
+// Without temperature feedback we can allow larger composition changes.
+// Use the same limits when checking trials and predicting the next step.
 AMREX_GPU_HOST_DEVICE AMREX_INLINE
 amrex::Real qss_composition_limit ()
 {

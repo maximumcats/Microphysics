@@ -66,7 +66,7 @@ Presently, allowed integrators are:
   the fastest endpoint relaxation time is shorter than the step.
   Otherwise it reuses the endpoint rates for the next step.
 
-  With active damping, small changes in total
+  In self-heating burns with active damping, small changes in total
   composition can mask rapid changes in trace species. If the sum of
   absolute mass fraction changes is at most :math:`10^{-4}`, QSS
   compares the proposed rate of change with the previous accepted
@@ -79,12 +79,17 @@ Presently, allowed integrators are:
   QSS computes the energy release from the composition change using
   the network's energy conversion and accounts for thermal neutrino
   losses when enabled. It checks mass drift before normalization.
-  For self-heating burns, each trial limits temperature changes to
-  0.2%. QSS estimates the next step from the fraction of the temperature,
-  total composition and individual species limits used by the accepted
-  step. It targets 75% of the most restrictive limit, subject to the
-  usual growth cap. All trial checks still apply. These limits do not
-  guarantee a particular integration error.
+  After the first step, QSS uses the last accepted changes to predict
+  the next timestep. It targets 75% of the most restrictive change
+  limit, subject to the usual growth cap.
+
+  In self-heating burns each trial limits the temperature change to
+  0.2%, the sum of absolute mass fraction changes to 0.006, and
+  individual changes to :math:`0.1 (X_i + 10^{-4})`. When
+  ``integrator.call_eos_in_rhs = 0``, QSS doubles both composition limits because
+  there is no temperature feedback. This reduces the number of steps
+  but can increase errors in intermediate abundances. These limits
+  do not guarantee a particular integration error.
 
   **Networks with only net derivatives**
 
