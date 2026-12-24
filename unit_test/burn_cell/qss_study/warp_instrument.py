@@ -77,7 +77,7 @@ mark(
         ("if (!qss_trial(rates, start, state, dt, change)) {", "F"),
         ("if (!qss_trial(rates, start, state, half_dt, change)) {", "H"),
         ("middle.evaluate(state);", "E"),
-        ("return qss_trial(middle, start, state, dt, change) &&", "M"),
+        ("return qss_trial(middle, start, state, dt, change)", "M"),
         ("if (!qss_trial(middle, half, state, half_dt, change)) {", "D"),
         ("int r = active[pivot];", "P"),
     ],
