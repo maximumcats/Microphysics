@@ -53,3 +53,47 @@ single-pair burns to reduce mass subtraction noise.
 These are CPU observations. The 18-stage sampling and extrapolation
 arrays warrant GPU occupancy and stack testing. The hot grid and weak
 reactions remain priorities.
+
+## General network checks
+
+See [general_networks.csv](general_networks.csv) for results on the
+qss-adaptive implementation at 0da12cf1. These supersede the single-cell
+results above. Use the same commands for the original 100 trajectories.
+In addition, use burn_cell with the following network and input settings.
+
+| NETWORK_DIR | Deck or overrides |
+| --- | --- |
+| ignition_simple | inputs_ignition |
+| ignition_chamulak | inputs_ignition_chamulak |
+| triple_alpha_plus_cago | inputs_triple |
+| rprox | inputs_rprox |
+| powerlaw | inputs_ignition with X1=0.8, X3=0.2, network.T_burn_ref=1e9, network.rho_burn_ref=1e9, network.f_act=0 and network.specific_q_burn=1e17 |
+| general_null | NETWORK_INPUTS=aprox13.net and inputs_aprox13 |
+| subch_simple and he-burn/he-burn-19am | inputs_subch_simple |
+| CNO_He_burn | inputs_subch_simple with T=2e8 K, density=1e5, tmax=1 and initial mass fractions 0.70 H1, 0.28 He4, 0.02 C12 |
+
+Use integrator.ode_max_steps=3000 and integrator.burner_verbose=1.
+The native run uses one burner call. The fixed run sets
+integrator.call_eos_in_rhs=0. The short run uses unit_test.tmax=1e-9.
+The repeated run uses 100 calls over the native duration. The zero
+run adds unit_test.skip_initial_normalization=1 to the short run.
+All QSS runs enabled AMReX traps for invalid, zero and overflow.
+
+The extension uses tighter VODE references with rtol_spec and rtol_enuc
+of 1e-8, atol_spec of 1e-12 and ode_max_steps of 100000. Use the analytic
+Jacobian for ignition_simple, where numerical differencing failed.
+On the local LLVM build, VODE trapped for ignition_simple,
+ignition_chamulak, powerlaw and triple_alpha_plus_cago. Their references
+were run without traps. The smoke rows verify completion on exactly
+absent species and zero heating for general_null. Empty error fields
+indicate no comparison. Half L1 measures the full composition difference.
+
+The weighted mass drift guard is empirical. Across the original 44
+matrix rows it reduced the largest absolute electron-fraction error
+from 0.0181 to 0.00136 at a cost of roughly 26% more RHS calls.
+The largest error is now aprox21 warm. In the hydrogen-rich aprox21
+deck alone, the error fell from 0.0181 to 0.00021. Direct stepping
+alone failed the 3000-step limit on subch_simple. Adapting the forward
+sampling window and carrying energy through the extrapolation recovered
+that case. Stiff net-rate cases still require substantially more work
+than VODE.
