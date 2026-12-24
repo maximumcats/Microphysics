@@ -1061,9 +1061,7 @@ void actual_integrator (BurnT& state, amrex::Real dt, const bool is_retry=false)
             break;
         }
 #ifdef NEW_NETWORK_IMPLEMENTATION
-        if (integrator_rp::call_eos_in_rhs) {
-            history.save(state_0, state, dt_sub);
-        }
+        history.save(state_0, state, dt_sub);
 #endif
         t += dt_sub;
         state.time = t;
