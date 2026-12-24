@@ -97,3 +97,47 @@ alone failed the 3000-step limit on subch_simple. Adapting the forward
 sampling window and carrying energy through the extrapolation recovered
 that case. Stiff net-rate cases still require substantially more work
 than VODE.
+
+## Grid validation of the predictor EOS change
+
+Run serial LLVM double precision builds of unit_test/test_react with
+inputs_aprox13 and integrator.ode_max_steps=3000 integrator.burner_verbose=0.
+Use the following overrides for n_cell, unit_test.temp_max,
+unit_test.dens_max and unit_test.tmax. Set a unique prefix per run.
+Compare to VODE with integrator.rtol_spec=1.e-8 integrator.atol_spec=1.e-12
+integrator.rtol_enuc=1.e-8 using
+`python3 compare_grid.py path/to/test_react.QSS path/to/test_react.VODE n_cell`.
+Heating error is the sum of absolute differences in rho_Hnuc divided by
+the sum of absolute VODE values. This avoids division by zero in nearly
+inert cells and can hide large local relative errors there.
+
+| grid | n_cell | maximum T | maximum density | seconds evolved |
+| --- | ---: | ---: | ---: | ---: |
+| short | 12 | 3e9 | 1e7 | 1e-7 |
+| middle | 8 | 4.25e9 | 5e7 | 1e-6 |
+| default | 16 | 5e9 | 1e8 | 1e-5 |
+
+Deferring every predictor EOS inversion until after damping saved 9–10%
+of kernel time relative to 0da12cf1. The default grid maximum half L1
+rose from 0.01016 to 0.02216, even though its 99th percentile fell
+from 0.00464 to 0.00451. The predictor temperature serves as the initial
+guess for the next EOS inversion. Small numerical differences can affect
+the sampling trajectory. Keep the inversion for stiff sampling.
+
+Results for c345af5b (startup only) follow. See startup_networks.csv for
+the 145 burn_cell cases. GNU g++-16 passed the aprox13, rprox,
+subch_simple and powerlaw checks in check_qss.py. The grid times below
+are local kernel milliseconds, median of three for short and middle,
+one run for default. Timed VODE uses default tolerances. Errors use
+the separate tighter VODE run described above.
+
+| grid | upstream QSS ms | 0da12cf1 ms | c345af5b ms | VODE ms | upstream max half L1 | c345af5b max half L1 | c345af5b mean half L1 | relative L1 heating c345af5b |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| short | 130.0 | 17.24 | 16.92 | 20.87 | 0.000431 | 0.0000803 | 6.10e-7 | 0.000402 |
+| middle | 85.90 | 223.61 | 223.73 | 28.41 | 0.04869 | 0.00871 | 7.05e-5 | 0.000329 |
+| default | failed | 6281 | 6267 | 473 | — | 0.01016 | 0.000220 | 0.000365 |
+
+The small short-grid speed difference between the two adaptive builds
+needs more repetitions to establish significance. Upstream QSS aborted
+on the default grid. The principal win there is completion. VODE retains
+a substantial speed advantage on both hotter grids.
