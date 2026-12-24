@@ -106,12 +106,16 @@ amrex::Real alpha (const amrex::Real& r)
 
 #ifdef NEW_NETWORK_IMPLEMENTATION
 constexpr amrex::Real qss_temperature_limit = 0.002_rt;
-constexpr amrex::Real qss_composition_limit = 0.006_rt;
+AMREX_GPU_HOST_DEVICE AMREX_INLINE
+amrex::Real qss_composition_limit ()
+{
+    return integrator_rp::call_eos_in_rhs ? 0.006_rt : 0.012_rt;
+}
 
 AMREX_GPU_HOST_DEVICE AMREX_INLINE
 amrex::Real qss_species_limit (amrex::Real x)
 {
-    return 0.1_rt * (x + 1.e-4_rt);
+    return (integrator_rp::call_eos_in_rhs ? 0.1_rt : 0.2_rt) * (x + 1.e-4_rt);
 }
 #else
 constexpr amrex::Real qss_temperature_limit = 0.02_rt;
@@ -461,7 +465,7 @@ bool qss_trial (qss_reaction_set_t& rates, const BurnT& start, BurnT& state,
                 amrex::Real dt, amrex::Real& change)
 {
     state = start;
-    if (!rates.advance(start, state, dt, change) || change > qss_composition_limit) {
+    if (!rates.advance(start, state, dt, change) || change > qss_composition_limit()) {
         return false;
     }
     normalize_abundances_burn(state);
@@ -487,7 +491,7 @@ struct qss_history_t {
             total += std::abs(dx[j]);
             fraction = amrex::max(fraction, std::abs(dx[j]) / qss_species_limit(state.xn[j]));
         }
-        fraction = amrex::max(fraction, total / qss_composition_limit);
+        fraction = amrex::max(fraction, total / qss_composition_limit());
 
         // Leave room for acceleration. The usual growth cap still applies.
         next_dt = fraction > 0 ? 0.75_rt * h / fraction : integrator_rp::ode_max_dt;
