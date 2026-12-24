@@ -263,13 +263,18 @@ struct qss_reaction_set_t {
     static constexpr int capacity = amrex::max(1, qss_direction_count());
     qss_reaction_t rx[capacity];
     int count = 0;
-    amrex::Real rhs[NumSpec]{};
-    amrex::Real fastest = 0;
+    amrex::Real rhs[NumSpec];
+    amrex::Real fastest;
 
     template <typename BurnT>
     AMREX_GPU_HOST_DEVICE AMREX_INLINE
     void evaluate (const BurnT& burn_state)
     {
+        count = 0;
+        fastest = 0;
+        for (int j = 0; j < NumSpec; ++j) {
+            rhs[j] = 0;
+        }
         using namespace RHS;
         rhs_state_t<amrex::Real> rhs_state;
         fill_energy_state(burn_state, rhs_state);
@@ -301,6 +306,8 @@ struct qss_reaction_set_t {
                     return;
                 }
                 auto& g = rx[count++];
+                g.count = 0;
+                g.speed = 0;
                 g.add(r.species_A - 1, -r.number_A, r.exponent_A, -f, rhs_state.y(r.species_A));
                 if constexpr (r.species_B > 0 && r.species_B <= NumSpec) {
                     g.add(r.species_B - 1, -r.number_B, r.exponent_B, -f, rhs_state.y(r.species_B));
@@ -533,16 +540,32 @@ bool qss_attempt (const qss_reaction_set_t& rates, const qss_history_t& history,
 template <typename BurnT>
 AMREX_GPU_HOST_DEVICE AMREX_INLINE
 bool qss_step (BurnT& state, const BurnT& start, const qss_history_t& history,
-               amrex::Real t, amrex::Real& dt, int& calls)
+               qss_reaction_set_t& rates, amrex::Real t, amrex::Real& dt, int& calls)
 {
     // Rejected trials can reuse the starting rates, but the active
     // directions must be selected again for the shorter interval.
-    qss_reaction_set_t rates;
-    rates.evaluate(start);
-    ++calls;
+    // An empty set means the previous step left no endpoint rates.
+    if (rates.count == 0) {
+        rates.evaluate(start);
+        ++calls;
+    }
     for (int i = 0; i < integrator_rp::num_timestep_iters; ++i) {
         if (qss_attempt(rates, history, start, state, dt, calls)) {
-            return true;
+            if (!integrator_rp::call_eos_in_rhs || rates.fastest * dt >= qss_relaxation_threshold) {
+                rates.count = 0;
+                return true;
+            }
+
+            // A midpoint can miss a fast reaction that turns on late
+            // in the step. Reuse the endpoint rates on the next step.
+            rates.evaluate(state);
+            ++calls;
+            if (rates.fastest * dt <= 1.0_rt) {
+                return true;
+            }
+            // The rejected endpoint overwrote the starting rates.
+            rates.evaluate(start);
+            ++calls;
         }
         dt *= integrator_rp::dt_cut_factor;
         if (t + dt <= t) {
@@ -971,6 +994,7 @@ void actual_integrator (BurnT& state, amrex::Real dt, const bool is_retry=false)
     int num_timesteps = 0;
 #ifdef NEW_NETWORK_IMPLEMENTATION
     qss_history_t history;
+    qss_reaction_set_t reactions;
 #endif
 
     while (t < (1.0_rt - timestep_safety_factor) * dt && num_timesteps < integrator_rp::ode_max_steps)
@@ -997,7 +1021,7 @@ void actual_integrator (BurnT& state, amrex::Real dt, const bool is_retry=false)
         BurnT state_0 = state;
 
 #ifdef NEW_NETWORK_IMPLEMENTATION
-        if (!qss_step(state, state_0, history, t, dt_sub, calls)) {
+        if (!qss_step(state, state_0, history, reactions, t, dt_sub, calls)) {
 #else
         // Reuse the initial RHS on the first step. Keep work
         // counters independent of the transient predictor states.

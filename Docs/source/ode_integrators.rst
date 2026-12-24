@@ -61,7 +61,12 @@ Presently, allowed integrators are:
   combining rates need no damping.
 
   For self-heating burns without active damping, QSS evaluates rates
-  at a predicted midpoint. With active damping, small changes in total
+  at a predicted midpoint. A fast reaction can turn on between the
+  midpoint and the end of the step. QSS retries with a shorter step if
+  the fastest endpoint relaxation time is shorter than the step.
+  Otherwise it reuses the endpoint rates for the next step.
+
+  With active damping, small changes in total
   composition can mask rapid changes in trace species. If the sum of
   absolute mass fraction changes is at most :math:`10^{-4}`, QSS
   compares the proposed rate of change with the previous accepted
