@@ -198,6 +198,37 @@ bool update_energy (const BurnT& start, BurnT& state, amrex::Real interval)
 // Ignore relaxation when the step spans less than 5% of its timescale.
 constexpr amrex::Real qss_relaxation_threshold = 0.05_rt;
 
+// Intermediate rates feed postprocessing but never need a direction of their own.
+template <int n>
+constexpr bool qss_has_direction()
+{
+    constexpr auto r = RHS::rhs_data(n);
+    if constexpr (r.species_A > 0 && r.species_A <= NumSpec && r.number_A > 0) {
+        return RHS::is_rate_used<r.species_A, n>();
+    }
+    return false;
+}
+
+// Bound the sparse rows by the largest reaction in this network.
+// Repeated species only reduce the number of slots actually used.
+constexpr int qss_reaction_width()
+{
+    int width = 1;
+    amrex::constexpr_for<1, Rates::NumRates + 1>([&](auto n) {
+        if constexpr (qss_has_direction<n>()) {
+            constexpr auto r = RHS::rhs_data(n);
+            int slots = 1;
+            for (int j : {r.species_B, r.species_C, r.species_D, r.species_E, r.species_F}) {
+                if (j > 0 && j <= NumSpec) {
+                    ++slots;
+                }
+            }
+            width = amrex::max(width, slots);
+        }
+    });
+    return width;
+}
+
 // Each reaction has a signed molar direction nu and a sparse row of
 // relaxation weights. Projecting nu onto that row gives a rate in 1/s.
 // Include the stoichiometric magnitude for effective reactions whose
@@ -205,9 +236,10 @@ constexpr amrex::Real qss_relaxation_threshold = 0.05_rt;
 // A pair touches at most six species. Store only its participating slots
 // until projecting the active directions, which can become dense.
 struct qss_reaction_t {
-    amrex::Real nu[6];
-    int species_index[6], count = 0;
-    amrex::Real weight[6];
+    static constexpr int width = qss_reaction_width();
+    amrex::Real nu[width];
+    int species_index[width], count = 0;
+    amrex::Real weight[width];
     amrex::Real speed = 0;
 
     AMREX_GPU_HOST_DEVICE AMREX_INLINE
@@ -236,17 +268,6 @@ struct qss_reaction_t {
         return sum;
     }
 };
-
-// Intermediate rates feed postprocessing but never need a direction of their own.
-template <int n>
-constexpr bool qss_has_direction()
-{
-    constexpr auto r = RHS::rhs_data(n);
-    if constexpr (r.species_A > 0 && r.species_A <= NumSpec && r.number_A > 0) {
-        return RHS::is_rate_used<r.species_A, n>();
-    }
-    return false;
-}
 
 constexpr int qss_direction_count()
 {
