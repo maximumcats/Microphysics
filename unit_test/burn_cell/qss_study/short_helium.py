@@ -8,7 +8,11 @@ from pathlib import Path
 
 from matrix import species
 
-net, vode, bounded, doubled = sys.argv[1:]
+net, vode, bounded, doubled, *extra = sys.argv[1:]
+methods = [("VODE", vode), ("bounded", bounded), ("doubled", doubled)]
+for spec in extra:
+    label, directory = spec.split("=", 1)
+    methods.append((label, directory))
 out = csv.writer(sys.stdout, lineterminator="\n")
 out.writerow(["network", "seconds", "method", "calls", "energy", "dE", "half_l1"])
 names = species(net)
@@ -64,7 +68,7 @@ def burn(directory, method, end):
 
 
 for t in (2.0e-6, 5.0e-6, 1.0e-5, 2.0e-5, 5.0e-5):
-    for method, folder in (("VODE", vode), ("bounded", bounded), ("doubled", doubled)):
+    for method, folder in methods:
         calls, e, x = burn(folder, method, t)
         if method == "VODE":
             ref_e, ref_x = e, x

@@ -38,5 +38,5 @@ if __name__ == "__main__":
         cases = read(name, "cases", 100)
         for suite in ("matrix", "short_burns", "repeated"):
             report(name, suite, [r for r in cases if r["suite"] == suite])
-        if name not in ("smallstep", "doubled"):
+        if (HERE / f"{name}_grid.csv").is_file():
             report(name, "grid", read(name, "grid", 52))
