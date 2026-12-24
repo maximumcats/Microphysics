@@ -1,0 +1,17 @@
+network,seconds,method,rhs,cpu_seconds,min_cpu,max_cpu
+aprox13,0.01,loose,844,0.000685,0.000683,0.000712
+aprox13,0.01,analytic,6757,0.005956,0.005956,0.005958
+aprox13,1.0,loose,1182,0.000951,0.00095,0.000956
+aprox13,1.0,analytic,18273,0.016012,0.015978,0.016095
+aprox19,0.01,loose,1262,0.001342,0.001342,0.001353
+aprox19,0.01,analytic,8537,0.010135,0.010123,0.010179
+aprox19,1.0,loose,failed,,,
+aprox19,1.0,analytic,17172,0.020308,0.020283,0.020358
+aprox21,0.01,loose,1698,0.00192,0.001915,0.001925
+aprox21,0.01,analytic,3713,0.004735,0.004734,0.004736
+aprox21,1.0,loose,failed,,,
+aprox21,1.0,analytic,failed,,,
+iso7,0.01,loose,1011,0.000437,0.000432,0.00044
+iso7,0.01,analytic,failed,,,
+iso7,1.0,loose,1392,0.000598,0.000598,0.000599
+iso7,1.0,analytic,failed,,,

@@ -1,0 +1,557 @@
+--- a/integration/QSS/actual_integrator.H
++++ b/integration/QSS/actual_integrator.H
+@@ -127,279 +127,7 @@
+     }
+ }
+
+-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+-bool valid_abundance (amrex::Real initial, amrex::Real x)
+-{
+-    const auto tol = integrator_rp::species_tolerance;
+-    return amrex::Math::isfinite(x) &&
+-           (initial < integrator_rp::atol_spec || (x >= -tol && x <= 1.0_rt + tol));
+-}
+-
+-template <typename BurnT>
+-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+-bool predictor (const BurnT& state_0, const qss_rates_t& rates,
+-                amrex::Real dt, BurnT& state)
+-{
+-    // Guidry et al. II, Eq. 5. Write dX/dt = f_plus - k X, where
+-    // k = f_minus / X is held fixed during the predictor. The corrector
+-    // reevaluates both rates at the damped predicted composition.
+-
+-    for (int n = 1; n <= NumSpec; ++n)
+-    {
+-        amrex::Real X_0 = state_0.xn[n-1];
+-        amrex::Real k_0 = rates.loss(n) / amrex::max(X_0, integrator_rp::SMALL_X_SAFE);
+-        amrex::Real r_0 = 1.0_rt / amrex::max(k_0 * dt, 1.0e-50_rt);
+-        amrex::Real alpha_0 = alpha(r_0);
+-
+-        // Weight the QSS increment by 1 for a slow sink and 1/2 for
+-        // a stiff sink. Apply the damping before normalization so the
+-        // corrector only needs one EOS evaluation of the predictor.
+-        const auto z = dt * k_0;
+-        const auto damping = 1.0_rt - 0.5_rt * z / (1.0_rt + z);
+-        const auto dXdt = (rates.gain(n) - k_0 * X_0) / (1.0_rt + alpha_0 * k_0 * dt);
+-        state.xn[n-1] = X_0 + dt * dXdt * damping;
+-        if (!valid_abundance(X_0, state.xn[n-1])) {
+-            return false;
+-        }
+-    }
+-    state.e = state_0.e + dt * rates.dedt;
+-    clean_state(state);
+-    return true;
+-}
+-
+-template <typename BurnT>
+-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+-bool corrector (const BurnT& state_0, const qss_rates_t& rates,
+-                amrex::Real dt, BurnT& state, int& calls)
+-{
+-    // Re-evaluate temperature-sensitive rates at the predicted state
+-    // (Mott et al., section 4).
+-    const auto predicted = evaluate_rhs(state, calls);
+-
+-    // Compute the corrector state as an in-place update on the predictor.
+-
+-    for (int n = 1; n <= NumSpec; ++n)
+-    {
+-        amrex::Real X_0 = state_0.xn[n-1];
+-        amrex::Real X_p = state.xn[n-1];
+-        amrex::Real k_0 = rates.loss(n) / amrex::max(X_0, integrator_rp::SMALL_X_SAFE);
+-        amrex::Real k_p = predicted.loss(n) / amrex::max(X_p, integrator_rp::SMALL_X_SAFE);
+-        amrex::Real k_bar = 0.5_rt * (k_p + k_0);
+-        amrex::Real r_bar = 1.0_rt / amrex::max(k_bar * dt, 1.0e-50_rt);
+-        amrex::Real alpha_bar = alpha(r_bar);
+-        amrex::Real f_plus_tilde = alpha_bar * predicted.gain(n) + (1.0_rt - alpha_bar) * rates.gain(n);
+-
+-        amrex::Real dXdt = (f_plus_tilde - k_bar * X_0) / (1.0_rt + alpha_bar * k_bar * dt);
+-        state.xn[n-1] = X_0 + dt * dXdt;
+-
+-        if (!valid_abundance(X_0, state.xn[n-1])) {
+-            return false;
+-        }
+-    }
+-
+-    // Normalization can shift mass between species with different Z/A.
+-    // Use the squared variance of Z/A as an empirical weight. This
+-    // tightens the check for heterogeneous mixtures while suppressing
+-    // sensitivity to trace species in nearly uniform Z/A material.
+-    amrex::Real drift = -1.0_rt;
+-    amrex::Real mean = 0.0_rt;
+-    amrex::Real second = 0.0_rt;
+-    for (int j = 0; j < NumSpec; ++j) {
+-        drift += state.xn[j];
+-        const amrex::Real za = zion[j] / aion[j];
+-        mean += state_0.xn[j] * za;
+-        second += state_0.xn[j] * za * za;
+-    }
+-    const amrex::Real variance = second - mean * mean;
+-    constexpr amrex::Real max_weighted_drift = 2.5e-11_rt;
+-    if (std::abs(drift) * variance * variance > max_weighted_drift) {
+-        return false;
+-    }
+-    state.e = state_0.e + dt * (0.5_rt * (rates.dedt + predicted.dedt));
+-
+-    clean_state(state);
+-
+-    return true;
+-}
+-
+-// Only a split RHS gives a turnover frequency before cancellation.
+ #ifdef NEW_NETWORK_IMPLEMENTATION
+-constexpr bool qss_has_split_rates = true;
+-#else
+-constexpr bool qss_has_split_rates = false;
+-#endif
+-constexpr int qss_components = NumSpec + (qss_has_split_rates ? 0 : 1);
+-// For a net-only RHS the energy increment includes any weak losses.
+-// Carry it through the same linear combinations as X, but keep dot
+-// products in composition space so the units of energy do not matter.
+-using qss_vector_t = amrex::GpuArray<amrex::Real, qss_components>;
+-constexpr int qss_stages = 18;
+-constexpr int qss_wide_stride = 32;
+-
+-AMREX_GPU_HOST_DEVICE AMREX_INLINE
+-amrex::Real composition_dot (const qss_vector_t& x, const qss_vector_t& y)
+-{
+-    amrex::Real sum = 0;
+-    for (int j = 0; j < NumSpec; ++j) {
+-        sum += x[j] * y[j];
+-    }
+-    return sum;
+-}
+-
+-// One predictor-corrector pair. Projected samples can use a looser
+-// discrepancy limit because the endpoint is checked independently.
+-template <typename BurnT>
+-AMREX_GPU_HOST_DEVICE AMREX_INLINE
+-bool forward_pair (BurnT& state, const qss_rates_t& rates, amrex::Real dt,
+-                   qss_step_type type, int& calls)
+-{
+-    const auto old = state;
+-    if (!predictor(old, rates, dt, state)) {
+-        return false;
+-    }
+-    const auto predicted = state;
+-    if (!corrector(old, rates, dt, state, calls)) {
+-        return false;
+-    }
+-
+-    constexpr amrex::Real direct_factor = 0.15_rt;
+-    constexpr amrex::Real projected_factor = 0.75_rt;
+-    const auto factor = type == qss_step_type::projected ? projected_factor : direct_factor;
+-    const auto tolerance = factor * integrator_rp::predictor_corrector_tolerance;
+-    constexpr amrex::Real abundance_floor = 1.e-5_rt;
+-    constexpr amrex::Real net_trace_tolerance = 1.e-9_rt;
+-    for (int j = 0; j < NumSpec; ++j) {
+-        amrex::Real x = state.xn[j];
+-        amrex::Real diff = std::abs(predicted.xn[j] - x);
+-        if (!amrex::Math::isfinite(diff) || x < 0) {
+-            return false;
+-        }
+-        if (old.xn[j] >= integrator_rp::atol_spec) {
+-            if (diff / amrex::max(x, abundance_floor) > tolerance) {
+-                return false;
+-            }
+-        } else if ((type == qss_step_type::startup && diff > integrator_rp::atol_spec) ||
+-                   (!qss_has_split_rates && diff > net_trace_tolerance)) {
+-            // Newly produced species can ignite during startup. For net
+-            // rates the missing turnover also warrants an absolute check
+-            // on trace species throughout each forward trajectory.
+-            return false;
+-        }
+-    }
+-    return true;
+-}
+-
+-// Store the initial composition and one endpoint per sampling interval.
+-// Only net-rate networks need a separate energy component.
+-struct qss_history_t {
+-    qss_vector_t y[qss_stages+1];
+-
+-    template <typename BurnT>
+-    AMREX_GPU_HOST_DEVICE AMREX_INLINE
+-    void save (int i, const BurnT& state)
+-    {
+-        for (int j = 0; j < NumSpec; ++j) {
+-            y[i][j] = state.xn[j];
+-        }
+-        if constexpr (!qss_has_split_rates) {
+-            y[i][NumSpec] = state.e;
+-        }
+-    }
+-
+-    AMREX_GPU_HOST_DEVICE AMREX_INLINE
+-    amrex::Real delta (int i, int j) const
+-    {
+-        return y[i][j] - y[i-1][j];
+-    }
+-
+-    AMREX_GPU_HOST_DEVICE AMREX_INLINE
+-    amrex::Real last_change () const
+-    {
+-        amrex::Real change = 0;
+-        for (int j = 0; j < NumSpec; ++j) {
+-            change += std::abs(delta(qss_stages, j));
+-        }
+-        return change;
+-    }
+-};
+-
+-// Let y_i be the state at i*h, d_i = y_i - y_(i-1), and r = dt/h.
+-// Each sample predicts p_i = y_i + (r-i)*d_i at the requested time.
+-// A constant slope gives zero curvature c_i = d_i - d_(i-1).
+-//
+-// Starting at the last prediction p_N, choose a combination of earlier
+-// predictions that minimizes the residual curvature in composition space.
+-// Modified Gram-Schmidt turns c_i - c_N into orthonormal directions q_k.
+-// Apply the same operations to p_i - p_N to get the images v_k. Then
+-//
+-//     endpoint = p_N - sum_k dot(c_N, q_k) * v_k.
+-//
+-// Energy follows the same linear combination but never enters the dot
+-// products. Discard nearly dependent directions to avoid amplifying noise.
+-template <typename BurnT>
+-AMREX_GPU_HOST_DEVICE AMREX_INLINE
+-bool extrapolate (BurnT& state, const qss_history_t& history, amrex::Real ratio)
+-{
+-    constexpr amrex::Real min_direction_norm = 1.e-11_rt;
+-    constexpr int last = qss_stages;
+-    qss_vector_t basis[last-2], images[last-2], curvature, anchor, endpoint;
+-    for (int j = 0; j < qss_components; ++j) {
+-        curvature[j] = history.delta(last, j) - history.delta(last-1, j);
+-        anchor[j] = history.y[last][j] + (ratio - last) * history.delta(last, j);
+-    }
+-    endpoint = anchor;
+-    int k = 0;
+-    for (int i = last - 1; i >= 2; --i) {
+-        for (int j = 0; j < qss_components; ++j) {
+-            const auto change = history.delta(i, j);
+-            basis[k][j] = change - history.delta(i-1, j) -
+-                          history.delta(last, j) + history.delta(last-1, j);
+-            images[k][j] = history.y[i][j] + (ratio - i) * change - anchor[j];
+-        }
+-        for (int l = 0; l < k; ++l) {
+-            amrex::Real w = composition_dot(basis[k], basis[l]);
+-            for (int j = 0; j < qss_components; ++j) {
+-                basis[k][j] -= w * basis[l][j];
+-                images[k][j] -= w * images[l][j];
+-            }
+-        }
+-        amrex::Real len = std::sqrt(composition_dot(basis[k], basis[k]));
+-        if (len < min_direction_norm) {
+-            continue;
+-        }
+-        for (int j = 0; j < qss_components; ++j) {
+-            basis[k][j] /= len;
+-            images[k][j] /= len;
+-        }
+-        amrex::Real w = composition_dot(curvature, basis[k]);
+-        for (int j = 0; j < qss_components; ++j) {
+-            endpoint[j] -= w * images[k][j];
+-        }
+-        ++k;
+-    }
+-
+-    if constexpr (!qss_has_split_rates) {
+-        state.e = endpoint[NumSpec];
+-    }
+-    // Bound the displacement relative to the last observed composition.
+-    constexpr amrex::Real negative_tolerance = 1.e-10_rt;
+-    constexpr amrex::Real max_relative_change = 0.2_rt;
+-    constexpr amrex::Real trace_scale = 1.e-4_rt;
+-    amrex::Real drift = -1;
+-    for (int j = 0; j < NumSpec; ++j) {
+-        if (!amrex::Math::isfinite(endpoint[j]) || endpoint[j] < -negative_tolerance ||
+-            std::abs(endpoint[j] - state.xn[j]) > max_relative_change * (state.xn[j] + trace_scale)) {
+-            return false;
+-        }
+-        state.xn[j] = amrex::max(endpoint[j], 1.e-30_rt);
+-        drift += state.xn[j];
+-    }
+-    normalize_abundances_burn(state);
+-    constexpr amrex::Real max_mass_error = 1.e-4_rt;
+-    return std::abs(drift) <= max_mass_error;
+-}
+-
+-#ifdef NEW_NETWORK_IMPLEMENTATION
+ // Match the initial state in RHS::rhs so energy conversion can depend
+ // on the starting thermodynamic state as well as composition.
+ template <typename BurnT>
+@@ -483,119 +211,159 @@
+     return true;
+ }
+
+-template <typename BurnT>
+-AMREX_GPU_HOST_DEVICE AMREX_INLINE
+-bool sample_interval (BurnT& state, const qss_rates_t& initial, amrex::Real h,
+-                      int count, int substeps, qss_step_type type,
+-                      qss_history_t& history, int& calls)
+-{
+-    const amrex::Real dt = h / substeps;
+-    auto rates = initial;
+-    for (int i = 0; i < count; ++i) {
+-        if (type == qss_step_type::projected) {
+-            history.save(i, state);
+-        }
+-        for (int part = 0; part < substeps; ++part) {
+-            if (i != 0 || part != 0) {
+-                rates = evaluate_rhs(state, calls);
+-            }
+-            if (!forward_pair(state, rates, dt, type, calls)) {
+-                return false;
+-            }
+-        }
++using RealM = amrex::Real;
++struct progress_t {
++    RealM nu[NumSpec]{};
++    int idx[6], count=0;
++    RealM sink[6];
++    RealM speed=0;
++    void add(int j,RealM number,int exponent,RealM rate, RealM y) {
++        // Match rhs_term when a species occupies multiple slots.
++        if (nu[j] != 0) return;
++        nu[j]=number;
++        idx[count]=j;
++        sink[count++]=rate*amrex::max(RealM(exponent),std::abs(number))/amrex::max(y,1.e-40_rt);
+     }
+-    if (type == qss_step_type::projected) {
+-        history.save(count, state);
++    RealM project(const RealM* x) const {
++        RealM sum=0;
++        for(int i=0;i<count;++i) sum+=sink[i]*x[idx[i]];
++        return sum;
+     }
+-    return true;
+-}
++};
+
+-template <typename BurnT>
+-AMREX_GPU_HOST_DEVICE AMREX_INLINE
+-bool qss_step (BurnT& state, const BurnT& start, const qss_rates_t& rates,
+-               amrex::Real time, amrex::Real duration, amrex::Real& dt, int& calls)
+-{
+-    // A split RHS retains turnover information near equilibrium.
+-    // A net-only RHS gives a lower bound. For either interface we
+-    // refine the sampling interval if a forward pair fails.
+-    amrex::Real turnover = 0;
+-    for (int n = 1; n <= NumSpec; ++n) {
+-        turnover += rates.loss(n);
++struct progress_set {
++    progress_t rx[Rates::NumRates];
++    int count=0;
++    RealM rhs[NumSpec]{};
++
++    template<typename BurnT>
++    void evaluate(const BurnT& burn_state) {
++        using namespace RHS;
++        rhs_state_t<RealM> rhs_state;
++        fill_energy_state(burn_state,rhs_state);
++        constexpr int nr=num_intermediate_reactions();
++        amrex::Array1D<rate_t<RealM>,1,(nr>0?nr:1)> cache;
++        amrex::constexpr_for<1,Rates::NumRates+1>([&](auto n) {
++            constexpr int k=locate_intermediate_rate_index(n);
++            if constexpr(k>=1) construct_rate<n>(rhs_state,cache(k));
++        });
++        amrex::constexpr_for<1,Rates::NumRates+1>([&](auto n) {
++            constexpr auto r=rhs_data(n);
++            if constexpr(r.species_A>0 && r.species_A<=NumSpec) {
++                if constexpr(r.number_A>0 && is_rate_used<r.species_A,n>()) {
++                    rate_t<RealM> k{},one{},two{},three{};
++                    constexpr int i=locate_intermediate_rate_index(n);
++                    if constexpr(i<0) construct_rate<n>(rhs_state,k);
++                    else k=cache(i);
++                    fill_additional_rates<n>(cache,one,two,three);
++                    postprocess_rate<n>(rhs_state,k,one,two,three);
++                    const auto flux=rhs_term<r.species_A,n,RealM>(burn_state,k);
++                    const auto f=-flux.first/r.number_A, b=flux.second/r.number_A;
++                    if(f==0 && b==0) return;
++                    auto& g=rx[count++];
++                    if constexpr(r.species_A>0 && r.species_A<=NumSpec) g.add(r.species_A-1,-r.number_A,r.exponent_A,-f,rhs_state.y(r.species_A));
++                    if constexpr(r.species_B>0 && r.species_B<=NumSpec) g.add(r.species_B-1,-r.number_B,r.exponent_B,-f,rhs_state.y(r.species_B));
++                    if constexpr(r.species_C>0 && r.species_C<=NumSpec) g.add(r.species_C-1,-r.number_C,r.exponent_C,-f,rhs_state.y(r.species_C));
++                    if constexpr(r.species_D>0 && r.species_D<=NumSpec) g.add(r.species_D-1,r.number_D,r.exponent_D,b,rhs_state.y(r.species_D));
++                    if constexpr(r.species_E>0 && r.species_E<=NumSpec) g.add(r.species_E-1,r.number_E,r.exponent_E,b,rhs_state.y(r.species_E));
++                    if constexpr(r.species_F>0 && r.species_F<=NumSpec) g.add(r.species_F-1,r.number_F,r.exponent_F,b,rhs_state.y(r.species_F));
++                    for(int l=0;l<g.count;++l) {
++                        int j=g.idx[l];
++                        rhs[j]+=g.nu[j]*(f-b);
++                    }
++                    g.speed=g.project(g.nu);
++                }
++            }
++        });
+     }
+-    if (!amrex::Math::isfinite(turnover) || turnover < 0) {
+-        return false;
+-    }
+
+-    // Turnover times dt estimates the mass fraction processed by the burn.
+-    constexpr amrex::Real startup_limit = 1.e-3_rt;
+-    constexpr amrex::Real sample_turnover = 1.4_rt;
+-    constexpr amrex::Real min_sample_change = 3.e-7_rt;
++    template<typename BurnT>
++    bool advance(const BurnT& start,BurnT& state,RealM h,RealM& err) const {
++        RealM x[NumSpec];
++        for(int j=0;j<NumSpec;++j) x[j]=rhs[j]*h;
++        // Keep only the modes with non-negligible relaxation over h.
++        RealM vec[Rates::NumRates][NumSpec];
++        int active[Rates::NumRates];
++        int size=0;
++        for(int i=0;i<count;++i) {
++            if(rx[i].speed*h<0.05_rt) continue;
++            for(int j=0;j<NumSpec;++j) vec[i][j]=rx[i].nu[j];
++            active[size++]=i;
++        }
+
+-    amrex::Real spacing = sample_turnover / amrex::max(turnover, 1.e-40_rt);
+-    int stride = 1;
+-    qss_history_t history;
+-    auto sampled = start;
+-    bool reuse_samples = false;
+-    for (int attempt = 0; attempt < integrator_rp::num_timestep_iters; ++attempt) {
+-        // First try the entire burn in one pair. On failure the next
+-        // attempt uses the initial timestep chosen by actual_integrator.
+-        if (attempt == 0 && time == 0 && duration > 0 &&
+-            duration <= integrator_rp::ode_max_dt && turnover * duration <= startup_limit) {
+-            constexpr auto type = qss_step_type::startup;
+-            if (forward_pair(state, rates, duration, type, calls) &&
+-                update_energy(start, state, duration, type, turnover)) {
+-                dt = duration;
+-                return true;
++        for(int rank=0;rank<NumSpec && size>0;++rank) {
++            int pivot=-1;
++            RealM rate=0;
++            for(int i=0;i<size;++i) {
++                const int r=active[i];
++                const auto speed=rx[r].project(vec[r]);
++                if(speed>rate && speed>1.e-10_rt*rx[r].speed) {
++                    pivot=i;
++                    rate=speed;
++                }
+             }
+-            continue;
++            if(pivot<0 || h*rate<0.05_rt) break;
++            int r=active[pivot];
++            active[pivot]=active[--size];
++            const auto& g=rx[r];
++            const auto* u=vec[r];
++            const auto amp=g.project(x)/rate;
++            RealM combined=rate;
++            for(int i=0;i<size;++i) {
++                const int other=active[i];
++                auto* v=vec[other];
++                const auto share=g.project(v)/rate;
++                if(share==0) continue;
++                combined+=amrex::max(0.0_rt,share*rx[other].project(u));
++                for(int j=0;j<NumSpec;++j) v[j]-=share*u[j];
++            }
++            const auto z=combined*h;
++            const auto factor=1/(1+alpha(1/z)*z);
++            for(int j=0;j<NumSpec;++j) x[j]-=amp*(1-factor)*u[j];
+         }
+-        if (time + dt <= time || spacing <= 0) {
+-            return false;
++        err=0;
++        RealM mass=-1;
++        for(int j=0;j<NumSpec;++j) {
++            const auto dx=aion[j]*x[j];
++            err+=std::abs(dx);
++            if (std::abs(dx) > 0.1_rt * (start.xn[j] + 1.e-4_rt)) return false;
++            state.xn[j]=start.xn[j]+dx;
++            if(!(state.xn[j]>=-1.e-10_rt)) return false;
++            mass+=state.xn[j];
+         }
++        return std::abs(mass)<1.e-7_rt;
++    }
++};
+
+-        // Direct steps cover dt. For longer intervals we only sample
+-        // the beginning, keeping the individual forward steps small.
+-        const auto sample = spacing * stride;
+-        const bool project = dt > qss_stages * sample;
+-        const auto type = project ? qss_step_type::projected : qss_step_type::direct;
+-        const int count = project ? qss_stages : amrex::max(1, static_cast<int>(std::ceil(dt / sample)));
+-        const auto h = project ? sample : dt / count;
+-        const int substeps = amrex::max(2, stride);
+-        if (!reuse_samples) {
+-            state = start;
+-            if (!sample_interval(state, rates, h, count, substeps, type, history, calls)) {
+-                // Refine the forward steps without shrinking the target dt.
+-                spacing = 0.5_rt * h / stride;
+-                continue;
++template<typename BurnT>
++bool qss_step(BurnT& state,const BurnT& start,const qss_rates_t&,RealM t,RealM,RealM& dt,int& calls) {
++    progress_set m;
++    m.evaluate(start);
++    ++calls;
++#ifdef CHECK_PROGRESS_RHS
++    {
++        auto actual = evaluate_rhs(state,calls);
++        for(int j=0;j<NumSpec;++j) {
++            auto mismatch=std::abs(aion[j]*m.rhs[j]-(actual.gain(j+1)-actual.loss(j+1)));
++            if(mismatch>1.e-12_rt*(actual.gain(j+1)+actual.loss(j+1)+1.e-30_rt)) {
++                std::cout<<"mismatch "<<t<<" "<<j<<" "<<mismatch<<std::endl;
++                return false;
+             }
+-            if (project) {
+-                // Near equilibrium large opposing fluxes can leave tiny
+-                // increments. Observe a longer window before extrapolating.
+-                if (qss_has_split_rates && stride == 1 &&
+-                    dt > count * qss_wide_stride * spacing &&
+-                    history.last_change() < min_sample_change) {
+-                    stride = qss_wide_stride;
+-                    continue;
+-                }
+-                sampled = state;
++        }
++    }
++#endif
++    const RealM limit=0.006_rt;
++    for(int i=0;i<integrator_rp::num_timestep_iters;++i) {
++        RealM err;
++        state=start;
++        if(m.advance(start,state,dt,err) && err<=limit) {
++            normalize_abundances_burn(state);
++            if(update_energy(start,state,dt,qss_step_type::direct,1)) {
++                return true;
+             }
+-        } else {
+-            state = sampled;
+         }
+-
+-        // A direct step is already at the target time.
+-        const bool valid = !project || extrapolate(state, history, dt / h);
+-        if (valid && update_energy(start, state, dt, type, turnover)) {
+-            return true;
+-        }
+-
+-        // Shorten the target interval. Reuse the trajectory only while
+-        // the target is still beyond the last sample.
+-        dt *= integrator_rp::dt_cut_factor;
+-        reuse_samples = project && dt > count * h;
+-        if (!reuse_samples) {
+-            stride = 1;
+-        }
++        dt*=0.5_rt;
++        if(t+dt<=t) return false;
+     }
+     return false;
+ }
+@@ -658,11 +426,8 @@
+
+         BurnT state_0 = state;
+
+-        // Reuse the initial RHS on the first step. Keep work
+-        // counters independent of the transient predictor states.
+-        if (num_timesteps > 0) {
+-            rates = evaluate_rhs(state_0, calls);
+-        }
++
++
+         if (!qss_step(state, state_0, rates, t, dt, dt_sub, calls)) {
+             state = state_0;
+             state.success = false;
+--- end of experiment ---
