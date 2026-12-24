@@ -1,0 +1,9 @@
+network,solver,kernel,registers,stack_bytes,shared_bytes
+aprox13,QSS,eval_mf,255,15832,5552
+aprox13,QSS,eval_box,255,16312,5552
+aprox13,VODE,eval_mf,255,9424,5552
+aprox13,VODE,eval_box,255,10112,5552
+aprox21,QSS,eval_mf,255,34976,7280
+aprox21,QSS,eval_box,255,35856,7280
+aprox21,VODE,eval_mf,255,18848,7280
+aprox21,VODE,eval_box,255,19728,7280
