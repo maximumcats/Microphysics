@@ -14,21 +14,60 @@ jobs:
       - uses: actions/checkout@v7
       - run: |
           git clone --branch development --depth 1 https://github.com/AMReX-Codes/amrex.git external/amrex
-          export AMREX_HOME="$GITHUB_WORKSPACE/external/amrex"
+          echo "AMREX_HOME=${GITHUB_WORKSPACE}/external/amrex" >> "$GITHUB_ENV"
+
+      - name: Compile, burn_cell (QSS, aprox13)
+        if: matrix.network == 'aprox13'
+        run: |
           cd unit_test/burn_cell
-          make NETWORK_DIR=${{ matrix.network }} INTEGRATOR_DIR=QSS -j4 > build.log
-          capture() {
-            local label=$1
-            shift
-            ./main3d.gnu.ex "$@" amrex.fpe_trap_{invalid,zero,overflow}=1 > test.out
-            ./main3d.gnu.ex "$@" amrex.fpe_trap_{invalid,zero,overflow}=1 > repeat.out
-            diff -I "^Initializing AMReX" -I "^AMReX" test.out repeat.out
-            echo "QSSDATA $label $(base64 -w0 test.out)"
-          }
-          if [ "${{ matrix.network }}" = aprox13 ]; then
-            capture aprox13 inputs_aprox13
-            capture aprox13_mott inputs_aprox13_mott integrator.ode_max_steps=3000
-            capture aprox13_short inputs_aprox13 unit_test.nsteps=1 unit_test.tmax=1.e-6 integrator.ode_max_steps=1
-          else
-            capture subch_simple inputs_subch_simple unit_test.nsteps=1
-          fi
+          make realclean
+          make NETWORK_DIR=aprox13 INTEGRATOR_DIR=QSS -j 4
+
+      - name: Run burn_cell (QSS, aprox13)
+        if: matrix.network == 'aprox13'
+        run: |
+          cd unit_test/burn_cell
+          ./main3d.gnu.ex inputs_aprox13 amrex.fpe_trap_{invalid,zero,overflow}=1 > test.out
+
+      - name: Compare to stored output (QSS, aprox13)
+        if: matrix.network == 'aprox13'
+        run: |
+          cd unit_test/burn_cell
+          diff -I "^Initializing AMReX" -I "^AMReX" test.out ci-benchmarks/aprox13_QSS_unit_test.out
+
+      - name: Run burn_cell (QSS, aprox13, single step)
+        if: matrix.network == 'aprox13'
+        run: |
+          cd unit_test/burn_cell
+          ./main3d.gnu.ex inputs_aprox13 unit_test.nsteps=1 unit_test.tmax=1.e-6 integrator.ode_max_steps=1 amrex.fpe_trap_{invalid,zero,overflow}=1
+
+      - name: Run burn_cell (QSS, aprox13, Mott)
+        if: matrix.network == 'aprox13'
+        run: |
+          cd unit_test/burn_cell
+          ./main3d.gnu.ex inputs_aprox13_mott integrator.ode_max_steps=3000 amrex.fpe_trap_{invalid,zero,overflow}=1 > test.out
+
+      - name: Compare to stored output (QSS, aprox13, Mott)
+        if: matrix.network == 'aprox13'
+        run: |
+          cd unit_test/burn_cell
+          diff -I "^Initializing AMReX" -I "^AMReX" test.out ci-benchmarks/aprox13_mott_QSS_unit_test.out
+
+      - name: Compile, burn_cell (QSS, subch_simple)
+        if: matrix.network == 'subch_simple'
+        run: |
+          cd unit_test/burn_cell
+          make realclean
+          make NETWORK_DIR=subch_simple INTEGRATOR_DIR=QSS -j 4
+
+      - name: Run burn_cell (QSS, subch_simple)
+        if: matrix.network == 'subch_simple'
+        run: |
+          cd unit_test/burn_cell
+          ./main3d.gnu.ex inputs_subch_simple unit_test.nsteps=1 amrex.fpe_trap_{invalid,zero,overflow}=1 > test.out
+
+      - name: Compare to stored output (QSS, subch_simple)
+        if: matrix.network == 'subch_simple'
+        run: |
+          cd unit_test/burn_cell
+          diff -I "^Initializing AMReX" -I "^AMReX" test.out ci-benchmarks/subch_simple_QSS_unit_test.out
