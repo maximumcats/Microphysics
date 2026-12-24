@@ -1,0 +1,13 @@
+network,solver,kernel,registers,stack_bytes,shared_bytes
+aprox13,combined,eval_mf,255,9160,5552
+aprox13,combined,eval_box,255,9440,5552
+aprox13,scratch,eval_mf,255,9840,5552
+aprox13,scratch,eval_box,255,10120,5552
+aprox13,width,eval_mf,255,11016,5552
+aprox13,width,eval_box,255,11288,5552
+aprox21,combined,eval_mf,255,16808,7280
+aprox21,combined,eval_box,255,17688,7280
+aprox21,scratch,eval_mf,255,18208,7280
+aprox21,scratch,eval_box,255,19088,7280
+aprox21,width,eval_mf,255,28592,7280
+aprox21,width,eval_box,255,29472,7280
