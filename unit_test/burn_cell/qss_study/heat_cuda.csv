@@ -1,0 +1,5 @@
+network,solver,kernel,registers,stack_bytes,shared_bytes
+aprox13,compact,eval_mf,255,8304,5552
+aprox13,compact,eval_box,255,8992,5552
+aprox21,compact,eval_mf,255,16864,7280
+aprox21,compact,eval_box,255,17744,7280

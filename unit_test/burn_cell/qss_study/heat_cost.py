@@ -9,10 +9,13 @@ from matrix import CASES, species
 
 root = Path(sys.argv[1])
 out = csv.writer(sys.stdout, lineterminator="\n")
-profile = sys.argv[2:] == ["profile"]
+methods = sys.argv[2:]
+profile = methods in (["profile"], ["split"])
+tables = "tables" in methods
 columns = ["network", "case", "round", "method", "rhs", "median_us"]
 if profile:
-    for name in ("eos", "evaluate", "damp"):
+    sections = ("setup", "flux", "assembly") if methods == ["split"] else ("eos", "evaluate", "damp")
+    for name in sections:
         columns.extend([name + "_calls", name + "_us"])
 out.writerow(columns)
 for run in range(1 if profile else 4):
@@ -27,11 +30,13 @@ for run in range(1 if profile else 4):
             args.extend(f"unit_test.X{i}={comp.get(s, 0)}"
                         for i, s in enumerate(species(net), 1))
             calls = set()
-            methods = sys.argv[2:]
             for method in (methods[::-1] if run % 2 else methods):
-                log = subprocess.check_output(args, cwd=root/net/method, text=True)
+                options = ["network.use_tables=1"] if method == "tables" else []
+                log = subprocess.check_output(args + options, cwd=root/net/method, text=True)
                 trials = [s.split() for s in log.splitlines() if s.startswith("trial ")]
                 assert len(trials) == 51
+                if tables:
+                    calls.clear()
                 calls.update(t[2] for t in trials)
                 assert len(calls) == 1
                 us = [1.e6 * float(t[3]) / float(t[4]) for t in trials[1:]]

@@ -27,7 +27,7 @@ out.writerow(
         "max_rel_T",
     ]
 )
-variants = ["base", "floor", "total", "mid", "both"]
+variants = sys.argv[2:] or ["base", "floor", "total", "mid", "both"]
 
 
 def lanes(p):
@@ -62,7 +62,9 @@ for net in ["iso7", "aprox13", "aprox19", "aprox21"]:
             key = r["suite"] + "/" + r["case"]
             params = (CASES if r["suite"] == "matrix" else TESTS)[r["case"]]
             if params and not params[3]:
-                assert r == base.setdefault(key, r)
+                # Tabulation changes the underlying rates, including at fixed T.
+                if v != "tables":
+                    assert r == base.setdefault(key, r)
                 continue
             assert r["status"] == "ok"
             out.writerow(

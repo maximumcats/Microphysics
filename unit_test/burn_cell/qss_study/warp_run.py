@@ -4,7 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-root, network, method = sys.argv[1:]
+root, network, method = sys.argv[1:4]
+assert sys.argv[4:] in ([], ["--tables"])
 root = Path(root).resolve()
 solver = "QSS" if method == "QSS" else "VODE"
 source = root / "src/unit_test" / f"{network}_{solver}"
@@ -26,6 +27,8 @@ for case, bounds in [
         "integrator.use_jacobian_caching=0",
         "amrex.signal_handling=0",
     ]
+    if "--tables" in sys.argv[4:]:
+        args.append("network.use_tables=1")
     if bounds:
         args += [
             f"unit_test.{k}={v}"
