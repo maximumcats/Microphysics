@@ -10,6 +10,8 @@ study = Path(__file__).parent
 refs = {(r['network'], r['case']): r for r in
         map(json.loads, (study / 'matrix.jsonl').read_text().splitlines())
         if r['method'] == 'VODE'}
+totals = '--totals' in sys.argv[2:]
+variant = r'(refresh)?(gross|net)' if totals else r'(end|stagecheck|check)?(avg|shared)'
 writer = csv.writer(sys.stdout, lineterminator='\n')
 writer.writerow(['variant', 'network', 'case', 'steps', 'rhs', 'pe_steps',
                  'max_pe_mass_drift', 'Ni56', 'VODE_Ni56', 'half_l1', 'status'])
@@ -26,7 +28,9 @@ for path in sorted(Path(sys.argv[1]).glob('*/*/pr-*-1.log')):
     tag = path.parent.parent.name
     if case not in ('mott', 'relax', 'cool', 'warm'):
         continue
-    if tag != 'diag' and not re.fullmatch('(end|stagecheck|check)?(avg|shared)-[0-9]+-[.0-9]+', tag):
+    if totals and net not in ('aprox13', 'aprox19', 'aprox21'):
+        continue
+    if tag != 'diag' and not re.fullmatch(variant + r'-[0-9]+-[.0-9]+', tag):
         continue
     ref = refs[net, case]['X']
     log = path.read_text()
