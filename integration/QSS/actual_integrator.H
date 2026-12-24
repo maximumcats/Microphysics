@@ -14,10 +14,77 @@
 #include <extern_parameters.H>
 #include <integrator_data.H>
 
+// Freeze one fast reaction A + m B <=> D during an outer step. A zero
+// index selects ordinary QSS, including on networks with only net rates.
+struct pe_capture_t {
+    int index = 0;
+#ifdef NEW_NETWORK_IMPLEMENTATION
+    int a = 0, b = 0, d = 0, m = 1;
+    amrex::Real kf = 0, kr = 0, q = 0, min_dt = 0;
+
+    AMREX_GPU_HOST_DEVICE AMREX_INLINE
+    amrex::Real forward (amrex::Real ya, amrex::Real yb) const
+    {
+        return kf * ya * yb * (m == 2 ? yb : 1.0_rt);
+    }
+
+    // Minus the derivative of the net flux with respect to progress.
+    AMREX_GPU_HOST_DEVICE AMREX_INLINE
+    amrex::Real frequency (amrex::Real ya, amrex::Real yb) const
+    {
+        return kr + kf * (m == 2 ? yb * (yb + 4 * ya) : ya + yb);
+    }
+#endif
+
+    template <typename BurnT>
+    AMREX_GPU_HOST_DEVICE AMREX_INLINE
+    bool restore ([[maybe_unused]] BurnT& state) const
+    {
+#ifdef NEW_NETWORK_IMPLEMENTATION
+        if (index == 0) {
+            return true;
+        }
+        const auto ya = state.xn[a] * aion_inv[a];
+        const auto yb = state.xn[b] * aion_inv[b];
+        const auto yd = state.xn[d] * aion_inv[d];
+        const auto net = forward(ya, yb) - kr * yd;
+        const auto slope = frequency(ya, yb);
+
+        // kf (ya-x) (yb-m x)^m = kr (yd+x). For m=1 rationalize
+        // the smaller quadratic root. For m=2 use the tangent at x=0
+        // and check the residual explicitly instead of solving a cubic.
+        amrex::Real x;
+        if (m == 1) {
+            const auto diff = kf * (ya - yb);
+            const auto disc = diff * diff + kr * (kr + 2 * kf * (ya + yb + 2 * yd));
+            x = 2 * net / (slope + std::sqrt(disc));
+        } else {
+            x = net / slope;
+        }
+        if (!amrex::Math::isfinite(x) || x > ya || m * x > yb || x < -yd) {
+            return false;
+        }
+        const auto f = forward(ya - x, yb - m * x);
+        const auto r = kr * (yd + x);
+        if (std::abs(f - r) > 0.01_rt * amrex::max(f, r)) {
+            return false;
+        }
+
+        // A single extent conserves both mass and charge.
+        state.xn[a] -= aion[a] * x;
+        state.xn[b] -= m * aion[b] * x;
+        state.xn[d] += aion[d] * x;
+        state.e += q * x;
+#endif
+        return true;
+    }
+};
+
 // Rates at one composition and temperature. Species rates are dX/dt.
 struct qss_rates_t {
     amrex::Array1D<amrex::Real, 1, NumSpec> gain, loss;
     amrex::Real dedt;
+    pe_capture_t pe;
 };
 
 // A startup trial covers the entire burn in one pair. Direct steps
@@ -66,9 +133,132 @@ void initialize_state (BurnT& state)
     }
 }
 
+#ifdef NEW_NETWORK_IMPLEMENTATION
+// Match the initial state in RHS::rhs so energy conversion can depend
+// on the starting thermodynamic state as well as composition.
+template <typename BurnT>
+AMREX_GPU_HOST_DEVICE AMREX_INLINE
+void fill_energy_state (const BurnT& burn_state, RHS::rhs_state_t<amrex::Real>& rhs_state)
+{
+    using namespace RHS;
+
+    rhs_state.rho = burn_state.rho;
+    rhs_state.eta = burn_state.eta;
+    rhs_state.y_e = burn_state.y_e;
+
+    // Convert X to Y.
+    for (int n = 1; n <= NumSpec; ++n) {
+        rhs_state.y(n) = burn_state.xn[n-1] * aion_inv[n-1];
+    }
+
+#ifdef SCREENING
+    // Set up the state data, which is the same for all screening factors.
+    fill_plasma_state(rhs_state.pstate, burn_state.T, burn_state.rho, rhs_state.y);
+#endif
+
+    // Initialize the rate temperature term.
+    rhs_state.tf = get_tfactors(burn_state.T);
+    if (use_tables) {
+        rhs_state.tab.initialize(burn_state.T);
+    }
+}
+
+// Do not infer stoichiometry from rate names. Exclude intermediates,
+// weak reactions and effective rates with non-mass-action exponents.
+AMREX_GPU_HOST_DEVICE AMREX_INLINE
+constexpr bool is_pe_capture (const RHS::rhs_t& r)
+{
+    return r.species_A > 0 && r.species_A <= NumSpec &&
+           r.species_B > 0 && r.species_B <= NumSpec &&
+           r.species_D > 0 && r.species_D <= NumSpec &&
+           r.species_A != r.species_B && r.species_A != r.species_D && r.species_B != r.species_D &&
+           r.species_C < 0 && r.species_E < 0 && r.species_F < 0 &&
+           r.number_A == 1 && r.number_D == 1 && (r.number_B == 1 || r.number_B == 2) &&
+           r.exponent_A == 1 && r.exponent_D == 1 && r.exponent_B == r.number_B;
+}
+
+template <int n>
+AMREX_GPU_HOST_DEVICE AMREX_INLINE
+RHS::rate_t<amrex::Real> capture_rate (const RHS::rhs_state_t<amrex::Real>& state)
+{
+    RHS::rate_t<amrex::Real> rate{};
+    if constexpr (n > 0) {
+        RHS::construct_rate<n>(state, rate);
+    }
+    return rate;
+}
+
+// On entry to a step, select at most one capture accounting for most
+// of the gross destruction. On subsequent evaluations recompute just
+// that reaction at the new state. Keep the full network RHS unchanged.
+template <typename BurnT>
+AMREX_GPU_HOST_DEVICE AMREX_INLINE
+void filter_capture (const BurnT& state, qss_rates_t& rates, int selected,
+                     amrex::Real dt = 0, amrex::Real turnover = 0)
+{
+    constexpr amrex::Real dominance = 0.9_rt;
+    constexpr amrex::Real balance = 0.001_rt;
+    constexpr amrex::Real min_relaxations = 10;
+    amrex::constexpr_for<1, Rates::NumRates+1>([&] (auto n) {
+        constexpr auto r = RHS::rhs_data(n);
+        if constexpr (is_pe_capture(r)) {
+            constexpr int a = r.species_A - 1;
+            constexpr int b = r.species_B - 1;
+            constexpr int d = r.species_D - 1;
+            constexpr int m = r.exponent_B;
+            if (rates.pe.index || (selected && selected != n) ||
+                aion[a] + m * aion[b] != aion[d] || zion[a] + m * zion[b] != zion[d]) {
+                return;
+            }
+            // Reject most candidates using only the species totals.
+            if (!selected && rates.gain(d+1) + rates.loss(d+1) < dominance * turnover) {
+                return;
+            }
+            RHS::rhs_state_t<amrex::Real> rs;
+            fill_energy_state(state, rs);
+            auto k = capture_rate<n>(rs);
+            auto k1 = capture_rate<r.additional_reaction_1>(rs);
+            auto k2 = capture_rate<r.additional_reaction_2>(rs);
+            auto k3 = capture_rate<r.additional_reaction_3>(rs);
+            RHS::postprocess_rate<n>(rs, k, k1, k2, k3);
+            if constexpr (m == 2 && r.apply_identical_particle_factor) {
+                k.fr *= 0.5_rt;
+            }
+            pe_capture_t g{n, a, b, d, m, k.fr, k.rr};
+            const auto f = g.forward(rs.y(a+1), rs.y(b+1));
+            const auto rev = k.rr * rs.y(d+1);
+            if (!(f > 0 && rev > 0)) {
+                return;
+            }
+            if (!selected && (aion[d] * (f + rev) < dominance * turnover ||
+                              std::abs(f - rev) > balance * amrex::max(f, rev) ||
+                              dt * g.frequency(rs.y(a+1), rs.y(b+1)) < min_relaxations)) {
+                return;
+            }
+            g.q = RHS::ener_gener_rate<d+1>(rs, 1.0_rt) -
+                  RHS::ener_gener_rate<a+1>(rs, 1.0_rt) -
+                  m * RHS::ener_gener_rate<b+1>(rs, 1.0_rt);
+            if (!selected) {
+                g.min_dt = amrex::max(1 / turnover, min_relaxations / g.frequency(rs.y(a+1), rs.y(b+1)));
+            }
+            rates.pe = g;
+            // Remove only the fast flux. Roundoff in a nearly complete
+            // cancellation can otherwise produce a negative rate.
+            rates.loss(a+1) = amrex::max(0.0_rt, rates.loss(a+1) - aion[a] * f);
+            rates.loss(b+1) = amrex::max(0.0_rt, rates.loss(b+1) - m * aion[b] * f);
+            rates.loss(d+1) = amrex::max(0.0_rt, rates.loss(d+1) - aion[d] * rev);
+            rates.gain(a+1) = amrex::max(0.0_rt, rates.gain(a+1) - aion[a] * rev);
+            rates.gain(b+1) = amrex::max(0.0_rt, rates.gain(b+1) - m * aion[b] * rev);
+            rates.gain(d+1) = amrex::max(0.0_rt, rates.gain(d+1) - aion[d] * f);
+            rates.dedt -= g.q * (f - rev);
+        }
+    });
+}
+#endif
+
 template <typename BurnT>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-qss_rates_t evaluate_rhs (BurnT& state, int& calls)
+qss_rates_t evaluate_rhs (BurnT& state, int& calls, [[maybe_unused]] int selected = 0)
 {
     // Include rejected trials in the reported cost.
     ++calls;
@@ -90,6 +280,9 @@ qss_rates_t evaluate_rhs (BurnT& state, int& calls)
     }
 
     rates.dedt = ydot(2 * net_ienuc - 1) - ydot(2 * net_ienuc);
+    if (selected) {
+        filter_capture(state, rates, selected);
+    }
 #else
     // A net rate admits a minimal nonnegative split. It preserves the
     // instantaneous derivative but loses simultaneous production and loss.
@@ -163,6 +356,7 @@ bool predictor (const BurnT& state_0, const qss_rates_t& rates,
         }
     }
     state.e = state_0.e + dt * rates.dedt;
+    if (!rates.pe.restore(state)) { return false; }
     clean_state(state);
     return true;
 }
@@ -174,7 +368,10 @@ bool corrector (const BurnT& state_0, const qss_rates_t& rates,
 {
     // Re-evaluate temperature-sensitive rates at the predicted state
     // (Mott et al., section 4).
-    const auto predicted = evaluate_rhs(state, calls);
+    const auto predicted = evaluate_rhs(state, calls, rates.pe.index);
+    if (predicted.pe.index != rates.pe.index) {
+        return false;
+    }
 
     // Compute the corrector state as an in-place update on the predictor.
 
@@ -217,6 +414,7 @@ bool corrector (const BurnT& state_0, const qss_rates_t& rates,
     }
     state.e = state_0.e + dt * (0.5_rt * (rates.dedt + predicted.dedt));
 
+    if (!predicted.pe.restore(state)) { return false; }
     clean_state(state);
 
     return true;
@@ -399,37 +597,6 @@ bool extrapolate (BurnT& state, const qss_history_t& history, amrex::Real ratio)
     return std::abs(drift) <= max_mass_error;
 }
 
-#ifdef NEW_NETWORK_IMPLEMENTATION
-// Match the initial state in RHS::rhs so energy conversion can depend
-// on the starting thermodynamic state as well as composition.
-template <typename BurnT>
-AMREX_GPU_HOST_DEVICE AMREX_INLINE
-void fill_energy_state (const BurnT& burn_state, RHS::rhs_state_t<amrex::Real>& rhs_state)
-{
-    using namespace RHS;
-
-    rhs_state.rho = burn_state.rho;
-    rhs_state.eta = burn_state.eta;
-    rhs_state.y_e = burn_state.y_e;
-
-    // Convert X to Y.
-    for (int n = 1; n <= NumSpec; ++n) {
-        rhs_state.y(n) = burn_state.xn[n-1] * aion_inv[n-1];
-    }
-
-#ifdef SCREENING
-    // Set up the state data, which is the same for all screening factors.
-    fill_plasma_state(rhs_state.pstate, burn_state.T, burn_state.rho, rhs_state.y);
-#endif
-
-    // Initialize the rate temperature term.
-    rhs_state.tf = get_tfactors(burn_state.T);
-    if (use_tables) {
-        rhs_state.tab.initialize(burn_state.T);
-    }
-}
-#endif
-
 // Recompute the nuclear energy from the accepted composition increment.
 // Integrating the sampled energy rate over the projected interval can
 // otherwise leave temperature inconsistent with the composition.
@@ -497,7 +664,10 @@ bool sample_interval (BurnT& state, const qss_rates_t& initial, amrex::Real h,
         }
         for (int part = 0; part < substeps; ++part) {
             if (i != 0 || part != 0) {
-                rates = evaluate_rhs(state, calls);
+                rates = evaluate_rhs(state, calls, initial.pe.index);
+                if (rates.pe.index != initial.pe.index) {
+                    return false;
+                }
             }
             if (!forward_pair(state, rates, dt, type, calls)) {
                 return false;
@@ -531,15 +701,40 @@ bool qss_step (BurnT& state, const BurnT& start, const qss_rates_t& rates,
     constexpr amrex::Real sample_turnover = 1.4_rt;
     constexpr amrex::Real min_sample_change = 3.e-7_rt;
 
+    auto initial = rates;
+#ifdef NEW_NETWORK_IMPLEMENTATION
+    const auto full_turnover = turnover;
+    if (dt * turnover > 1) {
+        filter_capture(start, initial, 0, dt, turnover);
+        if (initial.pe.index) {
+            turnover = 0;
+            for (int n = 1; n <= NumSpec; ++n) {
+                turnover += initial.loss(n);
+            }
+            // Shared reactants still couple the slower reactions. Limit
+            // the increase in sample spacing when removing a fast pair.
+            turnover = amrex::max(turnover, full_turnover / 4);
+        }
+    }
+#endif
     amrex::Real spacing = sample_turnover / amrex::max(turnover, 1.e-40_rt);
     int stride = 1;
     qss_history_t history;
     auto sampled = start;
     bool reuse_samples = false;
     for (int attempt = 0; attempt < integrator_rp::num_timestep_iters; ++attempt) {
+#ifdef NEW_NETWORK_IMPLEMENTATION
+        if (initial.pe.index && dt < initial.pe.min_dt) {
+            initial = rates;
+            turnover = full_turnover;
+            spacing = sample_turnover / turnover;
+            reuse_samples = false;
+            stride = 1;
+        }
+#endif
         // First try the entire burn in one pair. On failure the next
         // attempt uses the initial timestep chosen by actual_integrator.
-        if (attempt == 0 && time == 0 && duration > 0 &&
+        if (!initial.pe.index && attempt == 0 && time == 0 && duration > 0 &&
             duration <= integrator_rp::ode_max_dt && turnover * duration <= startup_limit) {
             constexpr auto type = qss_step_type::startup;
             if (forward_pair(state, rates, duration, type, calls) &&
@@ -563,7 +758,7 @@ bool qss_step (BurnT& state, const BurnT& start, const qss_rates_t& rates,
         const int substeps = amrex::max(2, stride);
         if (!reuse_samples) {
             state = start;
-            if (!sample_interval(state, rates, h, count, substeps, type, history, calls)) {
+            if (!sample_interval(state, initial, h, count, substeps, type, history, calls)) {
                 // Refine the forward steps without shrinking the target dt.
                 spacing = 0.5_rt * h / stride;
                 continue;
@@ -584,7 +779,7 @@ bool qss_step (BurnT& state, const BurnT& start, const qss_rates_t& rates,
         }
 
         // A direct step is already at the target time.
-        const bool valid = !project || extrapolate(state, history, dt / h);
+        const bool valid = !project || (extrapolate(state, history, dt / h) && initial.pe.restore(state));
         if (valid && update_energy(start, state, dt, type, turnover)) {
             return true;
         }
