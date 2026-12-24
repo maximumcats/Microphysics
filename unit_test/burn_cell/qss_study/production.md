@@ -291,3 +291,18 @@ activity made wall times unreliable in this session.
 | 1,728 | 3 GK | 10⁻⁷ s | 7 | 7 | 0.011% | 0.011% |
 | 512 | 4.25 GK | 10⁻⁶ s | 403 | 396 | 1.45% | 1.08% |
 | 4,096 | 5 GK | 10⁻⁵ s | 1,480 | 1,480 | 6.50% | 6.45% |
+
+## Local tolerance checks
+
+Run the checker from a candidate burn_cell build directory with its
+input decks and EOS table. Set QSS_STUDY to the absolute path of this
+directory in the research checkout. Use the matching network name and
+executable for each build.
+
+```bash
+python3 "$QSS_STUDY/check_qss.py" ./main3d.gnu.ex aprox13
+```
+
+The checker also supports rprox, subch_simple and powerlaw. It resolves
+its VODE references and the analytic powerlaw input relative to the
+script, so no test files need to be copied into the candidate checkout.
