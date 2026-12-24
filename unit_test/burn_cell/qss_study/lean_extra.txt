@@ -1,0 +1,45 @@
+ignition_simple native 1297 2233 1.195e-12 0 0
+ignition_simple fixed 273 377 0.000246 0 0.001873
+ignition_simple short 19 36 1.95e-18 0 -8.769e-05
+ignition_simple repeated 3092 2994 7.111e-16 0 0
+ignition_simple zero 19 84657408.0
+ignition_chamulak native 141 278 0.009627 -0.09378 -0.4229
+ignition_chamulak fixed 115 74 3.96e-07 0 0.0001132
+ignition_chamulak short 19 36 2.05e-18 0 0
+ignition_chamulak repeated 1904 2486 0.006003 -0.05807 -0.2637
+ignition_chamulak zero 19 54146048.0
+triple_alpha_plus_cago native 149 251 4.56e-06 7.228e-07 0.0004541
+triple_alpha_plus_cago fixed 149 223 4.26e-06 0 0.0004279
+triple_alpha_plus_cago short 19 46 2.804e-14 0 0.003907
+triple_alpha_plus_cago repeated 1902 3171 6.669e-07 1.055e-07 6.607e-05
+triple_alpha_plus_cago zero 19 4439411456.0
+powerlaw native 877 329 8.438e-05 -9.446e-05 -0.0001076
+powerlaw fixed 479 135 0.0007651 0 0.002152
+powerlaw short 19 42 6.15e-18 0 4e-06
+powerlaw repeated 2248 3312 0.0001391 0.0001558 0.0001775
+powerlaw zero 19 64000000.0
+rprox native 693 1155 1.634e-05 4.934e-06 0.0002142
+rprox fixed 699 1200 1.971e-05 0 0.0002577
+rprox short 113 231 3.545e-05 7.3e-08 0.006924
+rprox repeated 2544 3537 5.899e-07 1.78e-07 7.729e-06
+rprox zero 113 165052694000000.0
+general_null native 2 0.0
+general_null fixed 2 0.0
+general_null short 2 0.0
+general_null repeated 200 0.0
+general_null zero 2 0.0
+CNO_He_burn native 41309 1420 0.0001241 0.002123 0.00937
+CNO_He_burn fixed 15338 687 3.785e-05 0 0.002819
+CNO_He_burn short 2 67 2.315e-11 -3.5e-09 -0.05138
+CNO_He_burn repeated 66099 5825 0.0001245 0.002129 0.009397
+CNO_He_burn zero 2 2511158096.0
+subch_simple native 102486 1845 0.001151 4.489e-05 0.0003803
+subch_simple fixed 83162 1213 0.003861 0 0.001144
+subch_simple short 1124 396 2.773e-06 -1.5e-08 -0.0004871
+subch_simple repeated 156706 6565 0.002099 7.004e-05 0.0005924
+subch_simple zero 1124 568009185000000.0
+he-burn/he-burn-19am native 102486 1845 0.001151 4.489e-05 0.0003803
+he-burn/he-burn-19am fixed 83162 1213 0.003861 0 0.001144
+he-burn/he-burn-19am short 1124 396 2.773e-06 -1.5e-08 -0.0004871
+he-burn/he-burn-19am repeated 156706 6565 0.002099 7.004e-05 0.0005924
+he-burn/he-burn-19am zero 1124 568009185000000.0
