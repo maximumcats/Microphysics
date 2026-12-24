@@ -183,11 +183,13 @@ bool update_energy (const BurnT& start, BurnT& state, amrex::Real interval)
     return check_thermodynamics(start, state, true);
 }
 
+// Ignore relaxation when the step spans less than 5% of its timescale.
+constexpr amrex::Real qss_relaxation_threshold = 0.05_rt;
+
 // Each reaction has a signed molar direction nu and a sparse row of
 // relaxation weights. Projecting nu onto that row gives a rate in 1/s.
 // Include the stoichiometric magnitude for effective reactions whose
 // kinetic exponents understate how much of a species they consume.
-constexpr amrex::Real qss_relaxation_threshold = 0.05_rt;
 // A pair touches at most six species. Store only its participating slots
 // until projecting the active directions, which can become dense.
 struct qss_reaction_t {
@@ -195,8 +197,9 @@ struct qss_reaction_t {
     int species_index[6], count = 0;
     amrex::Real weight[6];
     amrex::Real speed = 0;
-    AMREX_GPU_HOST_DEVICE AMREX_INLINE void add(int j, amrex::Real number, int exponent, amrex::Real rate,
-                                                amrex::Real y)
+
+    AMREX_GPU_HOST_DEVICE AMREX_INLINE
+    void add (int j, amrex::Real number, int exponent, amrex::Real rate, amrex::Real y)
     {
         // Match rhs_term when a species occupies multiple slots.
         for (int k = 0; k < count; ++k) {
@@ -210,7 +213,9 @@ struct qss_reaction_t {
         speed += number * weight[count];
         ++count;
     }
-    AMREX_GPU_HOST_DEVICE AMREX_INLINE amrex::Real project(const amrex::Real *x) const
+
+    AMREX_GPU_HOST_DEVICE AMREX_INLINE
+    amrex::Real project (const amrex::Real* x) const
     {
         amrex::Real sum = 0;
         for (int i = 0; i < count; ++i) {
@@ -249,7 +254,9 @@ struct qss_reaction_set_t {
     amrex::Real rhs[NumSpec]{};
     amrex::Real fastest = 0;
 
-    template <typename BurnT> AMREX_GPU_HOST_DEVICE AMREX_INLINE void evaluate(const BurnT &burn_state)
+    template <typename BurnT>
+    AMREX_GPU_HOST_DEVICE AMREX_INLINE
+    void evaluate (const BurnT& burn_state)
     {
         using namespace RHS;
         rhs_state_t<amrex::Real> rhs_state;
@@ -274,12 +281,14 @@ struct qss_reaction_set_t {
                 }
                 fill_additional_rates<n>(cache, one, two, three);
                 postprocess_rate<n>(rhs_state, k, one, two, three);
+                // rhs_term includes the stoichiometric factor for A.
+                // Recover the two molar fluxes once for the whole pair.
                 const auto flux = rhs_term<r.species_A, n, amrex::Real>(burn_state, k);
                 const auto f = -flux.first / r.number_A, b = flux.second / r.number_A;
                 if (f == 0 && b == 0) {
                     return;
                 }
-                auto &g = rx[count++];
+                auto& g = rx[count++];
                 g.add(r.species_A - 1, -r.number_A, r.exponent_A, -f, rhs_state.y(r.species_A));
                 if constexpr (r.species_B > 0 && r.species_B <= NumSpec) {
                     g.add(r.species_B - 1, -r.number_B, r.exponent_B, -f, rhs_state.y(r.species_B));
@@ -348,15 +357,17 @@ struct qss_reaction_set_t {
             }
             int r = active[pivot];
             active[pivot] = active[--size];
-            const auto &g = rx[r];
-            const auto *u = vec[r];
+            const auto& g = rx[r];
+            const auto* u = vec[r];
+            // With u the remaining direction and g the relaxation row,
+            // removing amp * u from x would make g dot x vanish.
             const auto amp = g.project(x) / rate;
             auto combined = rate;
             // Remove the selected fast component from all remaining directions.
             // Later steps can then move shared species without undoing this relaxation.
             for (int i = 0; i < size; ++i) {
                 const int other = active[i];
-                auto *v = vec[other];
+                auto* v = vec[other];
                 const auto share = g.project(v) / rate;
                 if (share == 0) {
                     continue;
@@ -377,8 +388,8 @@ struct qss_reaction_set_t {
     }
 
     template <typename BurnT>
-    AMREX_GPU_HOST_DEVICE AMREX_INLINE bool advance(const BurnT &start, BurnT &state, amrex::Real h,
-                                                    amrex::Real &change) const
+    AMREX_GPU_HOST_DEVICE AMREX_INLINE
+    bool advance (const BurnT& start, BurnT& state, amrex::Real h, amrex::Real& change) const
     {
         amrex::Real x[NumSpec];
         damp(h, x);
@@ -915,9 +926,7 @@ void actual_integrator (BurnT& state, amrex::Real dt, const bool is_retry=false)
 
     amrex::Real t = 0.0;
 
-    // Start the guess for the timestepping by evaluating the RHS and
-    // choose a dt that is some fraction of (X / dX/dt). The exception
-    // will be cases where F_plus >> F_minus (see Mott 1999, Equation 3.40).
+    // Estimate the initial step from resolved species timescales.
 
     int calls = 0;
     auto rates = evaluate_rhs(state, calls);
@@ -957,7 +966,7 @@ void actual_integrator (BurnT& state, amrex::Real dt, const bool is_retry=false)
             dt_sub = dt - t;
         }
 
-        // Make a copy of the old-time state, which does not change in the iterations.
+        // Restore this state if the step fails.
 
         BurnT state_0 = state;
 

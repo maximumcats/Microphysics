@@ -36,70 +36,78 @@ Presently, allowed integrators are:
 
 .. index:: integrator.predictor_corrector_tolerance, integrator.num_timestep_iters
 
-* ``QSS`` uses explicit quasi-steady-state predictor and corrector
-  updates based on :cite:`mott_qss` and :cite:`guidry_qss`. Select it
-  with ``INTEGRATOR_DIR=QSS``. The network interface determines which
-  rate information the solver can use.
+* Select the explicit quasi-steady-state integrator with
+  ``INTEGRATOR_DIR=QSS``. It uses the damping function of
+  :cite:`mott_qss` and :cite:`guidry_qss`. The network interface
+  determines how the integrator estimates relaxation rates. Neither
+  path requires a Jacobian or an implicit solve.
 
-  * With separate production and destruction rates, the solver estimates
-    the sampling interval from total destruction before cancellation.
-    It uses the network's energy conversion for composition changes.
-  * With only net rates from ``actual_rhs``, the positive and negative
-    parts of each derivative supply production and loss. This preserves
-    the initial slope but cannot recover fast opposing reactions. QSS
-    carries the network's energy source through the same updates as
-    the species. Strongly cancelling rates can make this path expensive.
+  **Networks with individual reaction rates**
 
-  Each forward step pairs a predictor with one corrector. For a species
-  with loss rate :math:`k X` and step size :math:`h`, QSS multiplies the
-  predictor increment by :math:`1 - kh / [2(1 + kh)]` before normalizing.
-  This leaves slow reactions nearly unchanged and halves the predicted
-  change in the stiff limit. The corrector evaluates the rates again
-  at the resulting composition and temperature.
+  QSS starts with the explicit molar abundance increment for a step
+  of size :math:`h`. Each reaction pair supplies a stoichiometric
+  direction and an estimate of how fast a perturbation along that
+  direction relaxes. The estimate uses the forward and reverse fluxes,
+  abundances, kinetic exponents and stoichiometric coefficients.
 
-  For small initial destruction rates, QSS tries a single forward pair
-  over the requested interval. It checks newly produced species against
-  ``integrator.atol_spec`` before accepting this shortcut. Otherwise
-  QSS subdivides the interval or samples a sequence of forward steps
-  and extrapolates the slower composition changes. If a forward pair
-  fails, QSS halves the sampling interval. If the extrapolation fails,
-  QSS shortens the target interval and reuses the samples while the
-  target remains beyond the sampling window. This extension of the
-  underlying QSS method uses no Jacobian or implicit solve.
+  QSS processes the fastest direction first. It removes that component
+  from the remaining directions before processing them. This lets
+  several captures consume or release helium without repeatedly
+  relaxing the same component of the abundance change. The selected
+  component is multiplied by
+  :math:`1/(1 + z\alpha(1/z))`, where :math:`z` is the step size times
+  the estimated relaxation rate including reinforcing contributions
+  from overlapping reactions. Directions with :math:`z < 0.05` before
+  combining rates need no damping.
 
-  To extrapolate, let :math:`y_i` be samples separated by time :math:`s`,
-  and let :math:`d_i = y_i - y_{i-1}`. Each sample predicts an endpoint
-  :math:`p_i = y_i + (\Delta t/s - i)d_i` for a target time :math:`\Delta t`
-  measured from the start of the step. The change in slope is proportional
-  to :math:`c_i = d_i - d_{i-1}`. Starting with the last prediction, QSS
-  combines the predictions to minimize the residual curvature in the
-  mass fractions. It uses modified Gram-Schmidt on differences from the
-  final curvature and applies the same operations to differences between
-  predictions. This gives the energy component the same weights as the
-  species without mixing energy units into the projection.
+  For self-heating burns without active damping, QSS evaluates rates
+  at a predicted midpoint. With active damping, small changes in total
+  composition can mask rapid changes in trace species. If the sum of
+  absolute mass fraction changes is at most :math:`10^{-4}`, QSS
+  compares the proposed rate of change with the previous accepted
+  step's average. When the difference exceeds 1% in the sum norm,
+  it attempts a correction using two half steps. Extrapolation
+  subtracts the full-step composition from twice the two-half-step
+  composition. If this would violate the abundance floor, QSS retains
+  the full step. The first step has no previous rate for comparison.
 
-  QSS checks mass drift before normalizing each corrected composition.
-  The check weights the drift by the squared variance of the charge
-  per nucleon across the mixture. This empirical criterion limits
-  cumulative bias when species have different charge-to-mass ratios.
-  The electron fraction :math:`Y_e = \sum_i X_i Z_i/A_i` can change
-  during weak reactions. QSS does not impose a separate tolerance on
-  its evolution.
+  QSS computes the energy release from the composition change using
+  the network's energy conversion and accounts for thermal neutrino
+  losses when enabled. It checks mass drift before normalization.
+  Limits on the size of composition and thermodynamic changes control
+  the step size. They do not guarantee a particular integration error.
 
-  ``integrator.predictor_corrector_tolerance`` (default 0.01) scales
-  the local discrepancy limits. It does not bound the final composition
-  error. The previous
-  ``integrator.num_corrector_iters`` and ``integrator.tolerance_safety_factor``
-  parameters have been removed. The default outer step growth factor
-  ``integrator.dt_max_change_factor`` is 1.5 and the retry limit
-  ``integrator.num_timestep_iters`` is 60. The reported step count and
-  ``integrator.ode_max_steps`` refer to accepted outer steps. The RHS
-  count includes sampling and rejected attempts.
+  **Networks with only net derivatives**
 
-  QSS can be inexpensive for short burns. Long burns near equilibrium
-  can still require many rate evaluations. Check the composition,
-  electron fraction and energy release against a converged reference
-  for the problem of interest, particularly for weak reactions.
+  For ``actual_rhs``, QSS uses the positive and negative parts of
+  each derivative as production and loss. This preserves the initial
+  slope but cannot recover opposing fluxes. A predictor-corrector
+  pair advances the species and the network's energy source together.
+  For small estimated turnover, QSS first tries one pair over the full
+  interval. For longer intervals it can sample several forward steps
+  and extrapolate the slower composition changes. Energy follows the
+  same linear combination as the species. Strongly cancelling rates
+  can make these burns expensive.
+
+  ``integrator.predictor_corrector_tolerance`` and
+  ``integrator.species_tolerance`` apply to this net-rate path.
+  The previous ``integrator.num_corrector_iters`` and
+  ``integrator.tolerance_safety_factor`` parameters have been removed.
+
+  **Step control and diagnostics**
+
+  The default initial timestep fraction is 0.01. The maximum growth
+  factor ``integrator.dt_max_change_factor`` defaults to 1.5 and
+  ``integrator.num_timestep_iters`` allows 60 attempts per step.
+  The reported step count and ``integrator.ode_max_steps`` refer to
+  accepted outer steps. The RHS count includes every rate evaluation,
+  including rejected attempts. A shorter retry can reuse the original
+  reaction rates while repeating the projections.
+
+  Check composition, energy release and electron fraction against a
+  converged reference for the problem of interest. Weak reactions
+  can change the electron fraction, and QSS does not impose a separate
+  tolerance on its evolution.
 
 .. index:: integrator.use_circle_theorem
 
