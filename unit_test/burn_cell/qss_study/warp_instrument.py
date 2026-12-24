@@ -69,10 +69,19 @@ def mark(file, events):
     )
 
 
+qss = integration / "QSS/actual_integrator.H"
+step = "rates.evaluate(start);"
+if "if (rates.count == 0) {" in qss.read_text():
+    step = "if (rates.count == 0) {"
+    source = qss.read_text()
+    for call in ("rates.evaluate(start);", "rates.evaluate(state);"):
+        source = source.replace(call, "lane_trace += 'R'; " + call)
+    qss.write_text(source)
+
 mark(
     "QSS/actual_integrator.H",
     [
-        ("rates.evaluate(start);", "S"),
+        (step, "S"),
         ("if (qss_attempt(rates, history, start, state, dt, calls)) {", "A"),
         ("if (!qss_trial(rates, start, state, dt, change)) {", "F"),
         ("if (!qss_trial(rates, start, state, half_dt, change)) {", "H"),

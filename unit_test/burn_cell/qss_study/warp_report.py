@@ -55,7 +55,8 @@ def read(case, net, method):
         if ok == "1":
             assert trace.count("S") == int(steps)
             if method == "QSS":
-                assert int(rhs) == 1 + int(steps) + trace.count("E")
+                evaluations = trace.count("R") if "R" in trace else int(steps)
+                assert int(rhs) == 1 + evaluations + trace.count("E")
             assert abs(sum(map(float, x)) - 1) < 1.0e-6 and min(map(float, x)) >= 0
         lanes[key] = (ok == "1", int(rhs), float(t), list(map(float, x)), trace)
     return [lanes[i] for i in range(4096)]

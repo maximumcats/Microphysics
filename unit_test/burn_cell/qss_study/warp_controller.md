@@ -52,3 +52,43 @@ side. All 512 cells finished in both QSS runs and tight VODE. Worst half-L1
 fell from .01576 to .00301 and worst relative temperature error from 2.90%
 to 1.55%. Mean RHS rose from about 1169 to 1190. Before promotion rerun
 the broader network matrix, refresh affected GNU fixtures and profile on GPU.
+
+## Endpoint check at 63767d7d
+
+The [ignition samples](endpoint_ignition.csv) use independent burns from
+the same initial state. For each time in ns override unit_test.tmax in
+the aprox21 deck and extract cell (9,5,11). Standard is ab3eab00 and
+event is 63767d7d. Only the 10 ns endpoint was sampled for event.
+The [warp workflow](warp.md) works with either commit. For 63767d7d
+use endpoint_summary.csv and endpoint_events.csv as output names.
+R marks a starting or endpoint evaluation, E a midpoint evaluation.
+The initial RHS adds one further call. Fills retain the original stage
+definitions and do not measure the cost of moving evaluations between
+stages.
+
+At 9.98 ns the standard and tight VODE runs differ by less than 0.3 MK.
+At 9.99 ns they differ by 124 MK. In the 10 ns standard burn a midpoint
+step from 9.9637303 to 9.9986539 ns takes T from 1.49858 to 1.50081 GK.
+The next accepted step lasts only 0.0000421 ns. The midpoint missed a
+rapid acceleration across the threshold.
+
+The new check retries a midpoint step when the fastest endpoint
+relaxation time is shorter than the step. It reuses accepted endpoint
+rates at the next step and restores starting rates on rejection. This
+requires no network-specific temperature or implicit solve.
+
+| Cell (9,5,11) at 10 ns | T (GK) | Half-L1 | RHS |
+|---|---:|---:|---:|
+| Tight VODE | 1.72041 | 0 | 2964 |
+| Predictor | 1.55819 | .029565 | 2547 |
+| Predictor with endpoint check | 1.71853 | .000173 | 2642 |
+
+All 24,576 QSS cells finished. In deck aprox21 the check triggered 633
+retries in 370 cells. Mean RHS rose from 693.22 to 694.80. Worst half-L1
+fell to .01605 at (4,11,8), and worst relative T error to 2.15% at
+(9,4,11). Some cells worsened slightly, at most .000149 in half-L1.
+The five other grids returned identical temperatures and compositions.
+The separate 512-cell grid retained both error maxima and averaged
+about 1193 calls. See [summary](endpoint_summary.csv) and
+[event counts](endpoint_events.csv). The longer lifetime of the rate
+set warrants a fresh CUDA resource comparison before promotion.
