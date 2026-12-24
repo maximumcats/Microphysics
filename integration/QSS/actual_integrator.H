@@ -216,21 +216,50 @@ constexpr bool qss_has_direction()
     return false;
 }
 
-// Bound the sparse rows by the largest reaction in this network.
-// Repeated species only reduce the number of slots actually used.
+// Pack the participating species at compile time. Like rhs_term, use
+// only the first matching slot when a species occurs more than once.
+struct qss_direction_t {
+    struct slot_t {
+        int species;
+        amrex::Real nu;
+        int exponent;
+        bool reactant;
+    };
+
+    slot_t slots[6]{};
+    int count = 0;
+
+    constexpr explicit qss_direction_t (const RHS::rhs_t& r)
+    {
+        add(r.species_A, -r.number_A, r.exponent_A, true);
+        add(r.species_B, -r.number_B, r.exponent_B, true);
+        add(r.species_C, -r.number_C, r.exponent_C, true);
+        add(r.species_D,  r.number_D, r.exponent_D, false);
+        add(r.species_E,  r.number_E, r.exponent_E, false);
+        add(r.species_F,  r.number_F, r.exponent_F, false);
+    }
+
+    constexpr void add (int j, amrex::Real nu, int exponent, bool reactant)
+    {
+        if (j < 1 || j > NumSpec) {
+            return;
+        }
+        for (int i = 0; i < count; ++i) {
+            if (slots[i].species == j) {
+                return;
+            }
+        }
+        slots[count++] = {j, nu, exponent, reactant};
+    }
+};
+
 constexpr int qss_reaction_width()
 {
     int width = 1;
     amrex::constexpr_for<1, Rates::NumRates + 1>([&](auto n) {
         if constexpr (qss_has_direction<n>()) {
-            constexpr auto r = RHS::rhs_data(n);
-            int slots = 1;
-            for (int j : {r.species_B, r.species_C, r.species_D, r.species_E, r.species_F}) {
-                if (j > 0 && j <= NumSpec) {
-                    ++slots;
-                }
-            }
-            width = amrex::max(width, slots);
+            constexpr qss_direction_t direction(RHS::rhs_data(n));
+            width = amrex::max(width, direction.count);
         }
     });
     return width;
@@ -248,22 +277,6 @@ struct qss_reaction_t {
     int species_index[width], count = 0;
     amrex::Real weight[width];
     amrex::Real speed = 0;
-
-    AMREX_GPU_HOST_DEVICE AMREX_INLINE
-    void add (int j, amrex::Real number, int exponent, amrex::Real rate, amrex::Real y)
-    {
-        // Match rhs_term when a species occupies multiple slots.
-        for (int k = 0; k < count; ++k) {
-            if (species_index[k] == j) {
-                return;
-            }
-        }
-        nu[count] = number;
-        species_index[count] = j;
-        weight[count] = rate * amrex::max(amrex::Real(exponent), std::abs(number)) / amrex::max(y, 1.e-40_rt);
-        speed += number * weight[count];
-        ++count;
-    }
 
     AMREX_GPU_HOST_DEVICE AMREX_INLINE
     amrex::Real project (const amrex::Real* x) const
@@ -339,29 +352,21 @@ struct qss_reaction_set_t {
                     return;
                 }
                 auto& g = rx[count++];
-                g.count = 0;
+                constexpr qss_direction_t direction(r);
+                g.count = direction.count;
                 g.speed = 0;
-                g.add(r.species_A - 1, -r.number_A, r.exponent_A, -f, rhs_state.y(r.species_A));
-                if constexpr (r.species_B > 0 && r.species_B <= NumSpec) {
-                    g.add(r.species_B - 1, -r.number_B, r.exponent_B, -f, rhs_state.y(r.species_B));
-                }
-                if constexpr (r.species_C > 0 && r.species_C <= NumSpec) {
-                    g.add(r.species_C - 1, -r.number_C, r.exponent_C, -f, rhs_state.y(r.species_C));
-                }
-                if constexpr (r.species_D > 0 && r.species_D <= NumSpec) {
-                    g.add(r.species_D - 1, r.number_D, r.exponent_D, b, rhs_state.y(r.species_D));
-                }
-                if constexpr (r.species_E > 0 && r.species_E <= NumSpec) {
-                    g.add(r.species_E - 1, r.number_E, r.exponent_E, b, rhs_state.y(r.species_E));
-                }
-                if constexpr (r.species_F > 0 && r.species_F <= NumSpec) {
-                    g.add(r.species_F - 1, r.number_F, r.exponent_F, b, rhs_state.y(r.species_F));
-                }
+                amrex::constexpr_for<0, direction.count>([&](auto i) {
+                    constexpr auto slot = direction.slots[i];
+                    constexpr int j = slot.species;
+                    const auto rate = slot.reactant ? -f : b;
+                    const auto scale = amrex::max(amrex::Real(slot.exponent), std::abs(slot.nu));
+                    g.nu[i] = slot.nu;
+                    g.species_index[i] = j - 1;
+                    g.weight[i] = rate * scale / amrex::max(rhs_state.y(j), 1.e-40_rt);
+                    g.speed += slot.nu * g.weight[i];
+                    rhs[j-1] += slot.nu * (f - b);
+                });
                 fastest = amrex::max(fastest, g.speed);
-                for (int l = 0; l < g.count; ++l) {
-                    int j = g.species_index[l];
-                    rhs[j] += g.nu[l] * (f - b);
-                }
             }
         });
     }
