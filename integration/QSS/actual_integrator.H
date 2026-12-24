@@ -372,8 +372,14 @@ struct qss_reaction_set_t {
         for (int j = 0; j < NumSpec; ++j) {
             x[j] = rhs[j] * h;
         }
+        if (fastest * h < qss_relaxation_threshold) {
+            return;
+        }
+
         // Keep only the modes with non-negligible relaxation over h.
         int size = 0;
+        int pivot = -1;
+        amrex::Real rate = 0;
         for (int i = 0; i < count; ++i) {
             if (rx[i].speed * h < qss_relaxation_threshold) {
                 continue;
@@ -384,22 +390,16 @@ struct qss_reaction_set_t {
             for (int j = 0; j < rx[i].count; ++j) {
                 vec[i][rx[i].species_index[j]] = rx[i].nu[j];
             }
+            if (rx[i].speed > rate) {
+                pivot = size;
+                rate = rx[i].speed;
+            }
             active[size++] = i;
         }
 
         // Process independent relaxation directions from fastest to slowest.
-        for (int rank = 0; rank < NumSpec && size > 0; ++rank) {
-            int pivot = -1;
-            amrex::Real rate = 0;
-            for (int i = 0; i < size; ++i) {
-                const int r = active[i];
-                const auto speed = rx[r].project(vec[r]);
-                if (speed > rate && speed > 1.e-10_rt * rx[r].speed) {
-                    pivot = i;
-                    rate = speed;
-                }
-            }
-            if (pivot < 0 || h * rate < qss_relaxation_threshold) {
+        for (int rank = 0; rank < NumSpec && pivot >= 0; ++rank) {
+            if (h * rate < qss_relaxation_threshold) {
                 break;
             }
             int r = active[pivot];
@@ -410,21 +410,30 @@ struct qss_reaction_set_t {
             // removing amp * u from x would make g dot x vanish.
             const auto amp = g.project(x) / rate;
             auto combined = rate;
+            amrex::Real next_rate = 0;
+            pivot = -1;
             // Remove the selected fast component from all remaining directions.
             // Later steps can then move shared species without undoing this relaxation.
             for (int i = 0; i < size; ++i) {
                 const int other = active[i];
                 auto* v = vec[other];
                 const auto share = g.project(v) / rate;
-                if (share == 0) {
-                    continue;
+                if (share != 0) {
+                    // Include reinforcing contributions from overlapping channels.
+                    combined += amrex::max(0.0_rt, share * rx[other].project(u));
+                    for (int j = 0; j < NumSpec; ++j) {
+                        v[j] -= share * u[j];
+                    }
                 }
-                // Include reinforcing contributions from overlapping channels.
-                combined += amrex::max(0.0_rt, share * rx[other].project(u));
-                for (int j = 0; j < NumSpec; ++j) {
-                    v[j] -= share * u[j];
+
+                // Choose the next pivot while its updated direction is in hand.
+                const auto speed = rx[other].project(v);
+                if (speed > next_rate && speed > 1.e-10_rt * rx[other].speed) {
+                    pivot = i;
+                    next_rate = speed;
                 }
             }
+            rate = next_rate;
             // Apply Guidry damping only to the increment along this direction.
             const auto z = combined * h;
             const auto factor = 1 / (1 + alpha(1 / z) * z);
