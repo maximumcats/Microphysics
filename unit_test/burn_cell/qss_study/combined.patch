@@ -1,0 +1,457 @@
+--- a/integration/QSS/actual_integrator.H
++++ b/integration/QSS/actual_integrator.H
+@@ -1,6 +1,7 @@
+ #ifndef actual_integrator_H
+ #define actual_integrator_H
+
++#include <ctime>
+ #include <network.H>
+ #include <actual_network.H>
+ #ifdef NEW_NETWORK_IMPLEMENTATION
+@@ -359,19 +360,232 @@
+     if (!rates.pe.restore(state)) { return false; }
+     clean_state(state);
+     return true;
++}
++
++#ifdef NEW_NETWORK_IMPLEMENTATION
++// Only consider reversible captures A + B <=> D with unit stoichiometry.
++// Exclude intermediates and effective reactions with different exponents.
++AMREX_GPU_HOST_DEVICE AMREX_INLINE
++constexpr bool is_chain_capture (const RHS::rhs_t& r)
++{
++    return r.species_A >= 1 && r.species_A <= NumSpec &&
++           r.species_B >= 1 && r.species_B <= NumSpec &&
++           r.species_D >= 1 && r.species_D <= NumSpec &&
++           r.species_A != r.species_B && r.species_A != r.species_D && r.species_B != r.species_D &&
++           r.species_C < 0 && r.species_E < 0 && r.species_F < 0 &&
++           r.number_A == 1 && r.number_B == 1 && r.number_D == 1 &&
++           r.exponent_A == 1 && r.exponent_B == 1 && r.exponent_D == 1;
++}
++
++struct chain_capture_t {
++    int a, b, d;
++    amrex::Real kf, kr;
++
++    AMREX_GPU_HOST_DEVICE AMREX_INLINE
++    bool equilibrated (amrex::Real ya, amrex::Real yb, amrex::Real yd, amrex::Real dt) const
++    {
++        const auto f = kf * ya * yb;
++        const auto r = kr * yd;
++        return f > 0 && r > 0 && std::abs(f-r) < 0.001_rt * amrex::max(f,r) &&
++               dt * (kf * (ya + yb) + kr) > 10;
++    }
++};
++
++template <typename BurnT, typename F>
++AMREX_GPU_HOST_DEVICE AMREX_INLINE
++void for_each_capture (const BurnT& state, F visit)
++{
++    using namespace RHS;
++    rhs_state_t<amrex::Real> rhs_state;
++    fill_energy_state(state, rhs_state);
++    amrex::constexpr_for<1, Rates::NumRates+1>([&] (auto n) {
++        constexpr auto r = rhs_data(n);
++        if constexpr (is_chain_capture(r)) {
++            rate_t<amrex::Real> k{}, k1{}, k2{}, k3{};
++            construct_rate<n>(rhs_state, k);
++            if constexpr (r.additional_reaction_1 > 0) {
++                construct_rate<r.additional_reaction_1>(rhs_state, k1);
++            }
++            if constexpr (r.additional_reaction_2 > 0) {
++                construct_rate<r.additional_reaction_2>(rhs_state, k2);
++            }
++            if constexpr (r.additional_reaction_3 > 0) {
++                construct_rate<r.additional_reaction_3>(rhs_state, k3);
++            }
++            postprocess_rate<n>(rhs_state, k, k1, k2, k3);
++            visit(chain_capture_t{r.species_A-1, r.species_B-1, r.species_D-1, k.fr, k.rr});
++        }
++    });
++}
++#endif
++
++#ifdef NEW_NETWORK_IMPLEMENTATION
++struct pe_groups_t {
++    chain_capture_t group[Rates::NumRates];
++    int count = 0;
++
++    // Store each chain's molar count in its lightest member and the
++    // free plus bound alpha count in b, both scaled to mass fractions.
++    int b = -1;
++    int root[NumSpec]{};
++    amrex::Real weight[NumSpec]{}, mean[NumSpec]{}, variance[NumSpec]{};
++    amrex::Real free_alpha = 0;
++    mutable amrex::Real peak = 0;
++
++    template<typename BurnT>
++    bool prepare (const BurnT& start)
++    {
++        b = group[0].b;
++        free_alpha = start.xn[b]*aion_inv[b];
++        int next[NumSpec]{}, parent[NumSpec]{};
++        for (int i=0; i<count; ++i) {
++            const auto& g=group[i];
++            if (g.b!=b || next[g.a] || parent[g.d] || g.a==b) return false;
++            next[g.a]=i+1;
++            parent[g.d]=1;
++        }
++        for (int j=0; j<NumSpec; ++j) root[j]=j;
++        for (int first=0; first<NumSpec; ++first) {
++            if (!next[first] || parent[first]) continue;
++            weight[first]=1;
++            amrex::Real sum=1;
++            for (int j=first; next[j];) {
++                const auto& g=group[next[j]-1];
++                weight[g.d]=weight[j]*(g.kf*free_alpha/g.kr);
++                j=g.d;
++                root[j]=first;
++                sum+=weight[j];
++                mean[first]+=level(j)*weight[j];
++            }
++            mean[first]/=sum;
++            for (int j=first;;j=group[next[j]-1].d) {
++                weight[j]/=sum;
++                const auto offset=level(j)-mean[first];
++                variance[first]+=weight[j]*offset*offset;
++                if (!next[j]) break;
++            }
++        }
++        return true;
++    }
++
++    amrex::Real level (int j) const {
++        return (aion[j]-aion[root[j]])*aion_inv[b];
++    }
++
++    template<typename Array>
++    void pack (Array&& x) const {
++        for (int j=0; j<NumSpec; ++j) {
++            if (root[j]==j) continue;
++            const auto y=x[j]*aion_inv[j];
++            x[root[j]]+=aion[root[j]]*y;
++            x[b]+=aion[b]*level(j)*y;
++            x[j]=0;
++        }
++    }
++
++    void pack_rates (qss_rates_t& rates) const {
++        pack(rates.gain.begin());
++        pack(rates.loss.begin());
++        {
++            for (int j=0; j<NumSpec; ++j) {
++                if (weight[j]==0 && j!=b) continue;
++                const auto common=amrex::min(rates.gain(j+1),rates.loss(j+1));
++                rates.gain(j+1)-=common;
++                rates.loss(j+1)-=common;
++            }
++        }
++    }
++
++    template<typename BurnT>
++    bool restore (BurnT& state) const {
++        auto deficit=state.xn[b]*aion_inv[b]-free_alpha;
++        auto capacity=free_alpha;
++        for (int j=0; j<NumSpec; ++j) {
++            if (root[j]!=j) continue;
++            const auto total=state.xn[j]*aion_inv[j];
++            deficit-=total*mean[j];
++            capacity+=total*variance[j];
++        }
++        // One tangent correction, shared across disconnected chains.
++        const auto shift=deficit/capacity;
++        if (!(std::abs(shift)<0.1_rt)) return false;
++        const auto packed=state;
++        state.xn[b]=aion[b]*free_alpha*(1+shift);
++        auto drift=state.xn[b]-packed.xn[b];
++        for (int j=0; j<NumSpec; ++j) {
++            if (weight[j]==0) continue;
++            const int r=root[j];
++            const auto total=packed.xn[r]*aion_inv[r];
++            state.xn[j]=aion[j]*total*weight[j]*(1+(level(j)-mean[r])*shift);
++            if (!(state.xn[j]>=0)) return false;
++            drift+=state.xn[j]-packed.xn[j];
++        }
++        peak=amrex::max(peak,std::abs(drift));
++        return true;
++    }
++};
++
++template<typename BurnT>
++AMREX_GPU_HOST_DEVICE AMREX_INLINE
++pe_groups_t reduce_rates (const BurnT& state, qss_rates_t& rates, amrex::Real dt,
++                           const pe_groups_t* active = nullptr)
++{
++    pe_groups_t pe;
++    int i = 0;
++    for_each_capture(state, [&](const chain_capture_t& g) {
++        const auto a = state.xn[g.a]*aion_inv[g.a];
++        const auto b = state.xn[g.b]*aion_inv[g.b];
++        const auto d = state.xn[g.d]*aion_inv[g.d];
++        if (aion[g.b]!=4 || zion[g.b]!=2 || aion[g.a]+4!=aion[g.d] || zion[g.a]+2!=zion[g.d]) return;
++        if (active) {
++            if (i >= active->count || g.a != active->group[i].a || g.b != active->group[i].b ||
++                g.d != active->group[i].d) { return; }
++            ++i;
++        } else if (!g.equilibrated(a,b,d,dt)) {
++            return;
++        }
++        pe.group[pe.count++] = g;
++        const auto f = g.kf*a*b;
++        const auto r = g.kr*d;
++        rates.loss(g.a+1) -= aion[g.a]*f;
++        rates.loss(g.b+1) -= aion[g.b]*f;
++        rates.loss(g.d+1) -= aion[g.d]*r;
++        rates.gain(g.a+1) -= aion[g.a]*r;
++        rates.gain(g.b+1) -= aion[g.b]*r;
++        rates.gain(g.d+1) -= aion[g.d]*f;
++    });
++    if (pe.count > 0) {
++        RHS::rhs_state_t<amrex::Real> rhs_state;
++        fill_energy_state(state, rhs_state);
++        rates.dedt = 0;
++        amrex::constexpr_for<1, NumSpec+1>([&](auto n) {
++            rates.gain(n) = amrex::max(0.0_rt,rates.gain(n));
++            rates.loss(n) = amrex::max(0.0_rt,rates.loss(n));
++            rates.dedt += RHS::ener_gener_rate<n>(rhs_state,(rates.gain(n)-rates.loss(n))*aion_inv[n-1]);
++        });
++    }
++    return pe;
+ }
++#endif
+
+ template <typename BurnT>
+ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+ bool corrector (const BurnT& state_0, const qss_rates_t& rates,
+-                amrex::Real dt, BurnT& state, int& calls)
++                amrex::Real dt, BurnT& state, int& calls
++#ifdef NEW_NETWORK_IMPLEMENTATION
++                , const pe_groups_t* pe = nullptr
++#endif
++                )
+ {
+     // Re-evaluate temperature-sensitive rates at the predicted state
+     // (Mott et al., section 4).
+-    const auto predicted = evaluate_rhs(state, calls, rates.pe.index);
+-    if (predicted.pe.index != rates.pe.index) {
+-        return false;
+-    }
++    auto full = state;
++    if (pe && !pe->restore(full)) return false;
++    auto predicted = evaluate_rhs(full, calls, rates.pe.index);
++    if (predicted.pe.index != rates.pe.index) return false;
++#ifdef NEW_NETWORK_IMPLEMENTATION
++    if (pe) { pe->pack_rates(predicted); }
++#endif
+
+     // Compute the corrector state as an in-place update on the predictor.
+
+@@ -414,7 +628,7 @@
+     }
+     state.e = state_0.e + dt * (0.5_rt * (rates.dedt + predicted.dedt));
+
+-    if (!predicted.pe.restore(state)) { return false; }
++    if (!predicted.pe.restore(state)) return false;
+     clean_state(state);
+
+     return true;
+@@ -449,14 +663,14 @@
+ template <typename BurnT>
+ AMREX_GPU_HOST_DEVICE AMREX_INLINE
+ bool forward_pair (BurnT& state, const qss_rates_t& rates, amrex::Real dt,
+-                   qss_step_type type, int& calls)
++                   qss_step_type type, int& calls, const pe_groups_t* pe = nullptr)
+ {
+     const auto old = state;
+     if (!predictor(old, rates, dt, state)) {
+         return false;
+     }
+     const auto predicted = state;
+-    if (!corrector(old, rates, dt, state, calls)) {
++    if (!corrector(old, rates, dt, state, calls, pe)) {
+         return false;
+     }
+
+@@ -511,11 +725,11 @@
+     }
+
+     AMREX_GPU_HOST_DEVICE AMREX_INLINE
+-    amrex::Real last_change () const
++    amrex::Real last_change (int last) const
+     {
+         amrex::Real change = 0;
+         for (int j = 0; j < NumSpec; ++j) {
+-            change += std::abs(delta(qss_stages, j));
++            change += std::abs(delta(last, j));
+         }
+         return change;
+     }
+@@ -536,11 +750,11 @@
+ // products. Discard nearly dependent directions to avoid amplifying noise.
+ template <typename BurnT>
+ AMREX_GPU_HOST_DEVICE AMREX_INLINE
+-bool extrapolate (BurnT& state, const qss_history_t& history, amrex::Real ratio)
++bool extrapolate (BurnT& state, const qss_history_t& history, amrex::Real ratio, int last)
+ {
+     constexpr amrex::Real min_direction_norm = 1.e-11_rt;
+-    constexpr int last = qss_stages;
+-    qss_vector_t basis[last-2], images[last-2], curvature, anchor, endpoint;
++
++    qss_vector_t basis[qss_stages-2], images[qss_stages-2], curvature, anchor, endpoint;
+     for (int j = 0; j < qss_components; ++j) {
+         curvature[j] = history.delta(last, j) - history.delta(last-1, j);
+         anchor[j] = history.y[last][j] + (ratio - last) * history.delta(last, j);
+@@ -654,7 +868,7 @@
+ AMREX_GPU_HOST_DEVICE AMREX_INLINE
+ bool sample_interval (BurnT& state, const qss_rates_t& initial, amrex::Real h,
+                       int count, int substeps, qss_step_type type,
+-                      qss_history_t& history, int& calls)
++                      qss_history_t& history, int& calls, const pe_groups_t* pe)
+ {
+     const amrex::Real dt = h / substeps;
+     auto rates = initial;
+@@ -663,13 +877,16 @@
+             history.save(i, state);
+         }
+         for (int part = 0; part < substeps; ++part) {
+-            if (i != 0 || part != 0) {
+-                rates = evaluate_rhs(state, calls, initial.pe.index);
+-                if (rates.pe.index != initial.pe.index) {
+-                    return false;
++            if (pe || i != 0 || part != 0) {
++                auto full = state;
++                if (pe && !pe->restore(full)) return false;
++                rates = evaluate_rhs(full, calls, initial.pe.index);
++                if (rates.pe.index != initial.pe.index) return false;
++                if (pe) {
++                    pe->pack_rates(rates);
+                 }
+             }
+-            if (!forward_pair(state, rates, dt, type, calls)) {
++            if (!forward_pair(state, rates, dt, type, calls, pe)) {
+                 return false;
+             }
+         }
+@@ -701,10 +918,11 @@
+     constexpr amrex::Real sample_turnover = 1.4_rt;
+     constexpr amrex::Real min_sample_change = 3.e-7_rt;
+
++    pe_groups_t pe;
+     auto initial = rates;
+ #ifdef NEW_NETWORK_IMPLEMENTATION
+     const auto full_turnover = turnover;
+-    if (dt * turnover > 1) {
++    if (!std::getenv("NO_PAIR") && dt * turnover > 1) {
+         filter_capture(start, initial, 0, dt, turnover);
+         if (initial.pe.index) {
+             turnover = 0;
+@@ -717,7 +935,26 @@
+         }
+     }
+ #endif
++    if (!initial.pe.index && !std::getenv("NO_CHAIN") &&
++        !integrator_rp::call_eos_in_rhs && turnover * dt > 1) {
++        pe = reduce_rates(start, initial, dt);
++        amrex::Real residual = 0;
++        for (int n=1;n<=NumSpec;++n) residual += initial.loss(n);
++        if (pe.count && residual < 0.1_rt*turnover && pe.prepare(start)) {
++            pe.pack_rates(initial);
++            turnover = amrex::max(residual, turnover / 4.0_rt);
++        } else {
++            pe.count = 0;
++            initial = rates;
++        }
++    }
++    const auto* active = pe.count ? &pe : nullptr;
+     amrex::Real spacing = sample_turnover / amrex::max(turnover, 1.e-40_rt);
++    const int stages = active ? 12 : qss_stages;
++    const int wide = qss_wide_stride;
++    if (stages < 3 || stages > qss_stages || wide < 1 || wide > 32) return false;
++    const int before=calls;
++    int failures=0, cuts=0;
+     int stride = 1;
+     qss_history_t history;
+     auto sampled = start;
+@@ -734,7 +971,7 @@
+ #endif
+         // First try the entire burn in one pair. On failure the next
+         // attempt uses the initial timestep chosen by actual_integrator.
+-        if (!initial.pe.index && attempt == 0 && time == 0 && duration > 0 &&
++        if (!initial.pe.index && !active && attempt == 0 && time == 0 && duration > 0 &&
+             duration <= integrator_rp::ode_max_dt && turnover * duration <= startup_limit) {
+             constexpr auto type = qss_step_type::startup;
+             if (forward_pair(state, rates, duration, type, calls) &&
+@@ -751,25 +988,26 @@
+         // Direct steps cover dt. For longer intervals we only sample
+         // the beginning, keeping the individual forward steps small.
+         const auto sample = spacing * stride;
+-        const bool project = dt > qss_stages * sample;
++        const bool project = dt > stages * sample;
+         const auto type = project ? qss_step_type::projected : qss_step_type::direct;
+-        const int count = project ? qss_stages : amrex::max(1, static_cast<int>(std::ceil(dt / sample)));
++        const int count = project ? stages : amrex::max(1, static_cast<int>(std::ceil(dt / sample)));
+         const auto h = project ? sample : dt / count;
+         const int substeps = amrex::max(2, stride);
+         if (!reuse_samples) {
+             state = start;
+-            if (!sample_interval(state, initial, h, count, substeps, type, history, calls)) {
++            if (active) active->pack(state.xn);
++            if (!sample_interval(state, initial, h, count, substeps, type, history, calls, active)) {
+                 // Refine the forward steps without shrinking the target dt.
+-                spacing = 0.5_rt * h / stride;
++                ++failures; spacing = 0.5_rt * h / stride;
+                 continue;
+             }
+             if (project) {
+                 // Near equilibrium large opposing fluxes can leave tiny
+                 // increments. Observe a longer window before extrapolating.
+                 if (qss_has_split_rates && stride == 1 &&
+-                    dt > count * qss_wide_stride * spacing &&
+-                    history.last_change() < min_sample_change) {
+-                    stride = qss_wide_stride;
++                    wide > 1 && dt > count * wide * spacing &&
++                    history.last_change(count) < min_sample_change) {
++                    stride = wide;
+                     continue;
+                 }
+                 sampled = state;
+@@ -779,14 +1017,20 @@
+         }
+
+         // A direct step is already at the target time.
+-        const bool valid = !project || (extrapolate(state, history, dt / h) && initial.pe.restore(state));
++        bool valid = !project || extrapolate(state, history, dt / h, count);
++        if (valid && project && initial.pe.index) valid = initial.pe.restore(state);
++        if (valid && active) {
++            valid = active->restore(state);
++        }
+         if (valid && update_energy(start, state, dt, type, turnover)) {
++            if (std::getenv("TRACE")) std::cout<<"cost "<<time<<" "<<dt<<" "<<(initial.pe.index ? -initial.pe.index : pe.count)<<" "<<calls-before<<" "<<failures<<" "<<cuts<<" "<<stride<<" "<<project<<"\n";
++            if (active && std::getenv("TRACE")) std::cout<<"acceptedPE "<<dt<<" "<<pe.count<<" "<<pe.peak<<"\n";
+             return true;
+         }
+
+         // Shorten the target interval. Reuse the trajectory only while
+         // the target is still beyond the last sample.
+-        dt *= integrator_rp::dt_cut_factor;
++        ++cuts; dt *= integrator_rp::dt_cut_factor;
+         reuse_samples = project && dt > count * h;
+         if (!reuse_samples) {
+             stride = 1;
+@@ -799,6 +1043,7 @@
+ AMREX_GPU_HOST_DEVICE AMREX_INLINE
+ void actual_integrator (BurnT& state, amrex::Real dt, const bool is_retry=false)
+ {
++    const auto begin = std::clock();
+     initialize_state(state);
+
+     amrex::Real T_in = state.T;
+@@ -877,6 +1122,7 @@
+     state.time = t;
+     state.n_step = num_timesteps;
+     state.n_rhs = calls;
++    std::cout << "integrator_cpu " << static_cast<double>(std::clock()-begin)/CLOCKS_PER_SEC << "\n";
+
+     // Subtract off the initial energy (the application codes expect
+     // to get back only the generated energy during the burn).
+--- end of experiment ---
