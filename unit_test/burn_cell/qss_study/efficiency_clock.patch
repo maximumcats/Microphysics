@@ -1,0 +1,24 @@
+--- a/unit_test/burn_cell/burn_cell.H
++++ b/unit_test/burn_cell/burn_cell.H
+@@ -1,3 +1,4 @@
++#include <ctime>
+ #ifndef BURN_CELL_H
+ #define BURN_CELL_H
+
+@@ -158,7 +159,14 @@
+         amrex::Real tend = std::pow(10.0_rt, std::log10(unit_test_rp::tfirst) + dlogt * n);
+         amrex::Real dt = tend - t;
+
+-        burner(burn_state, dt);
++        const auto saved = burn_state;
++        for (int k=0; k<4; ++k) {
++            burn_state = saved;
++            const auto tic = std::clock();
++            burner(burn_state, dt);
++            const auto toc = std::clock();
++            std::cout << "trial " << k << " " << burn_state.n_rhs << " " << (toc-tic) << " " << CLOCKS_PER_SEC << "\n";
++        }
+
+         if (! burn_state.success) {
+             amrex::Error("integration failed");
+--- end of experiment ---

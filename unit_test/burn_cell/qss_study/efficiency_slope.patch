@@ -1,0 +1,59 @@
+--- a/integration/QSS/actual_integrator.H
++++ b/integration/QSS/actual_integrator.H
+@@ -752,7 +752,7 @@
+ AMREX_GPU_HOST_DEVICE AMREX_INLINE
+ bool extrapolate (BurnT& state, const qss_history_t& history, amrex::Real ratio, int last)
+ {
+-    constexpr amrex::Real min_direction_norm = 1.e-11_rt;
++    const amrex::Real min_direction_norm = std::getenv("FLOOR") ? std::atof(std::getenv("FLOOR")) : 1.e-11_rt;
+
+     qss_vector_t basis[qss_stages-2], images[qss_stages-2], curvature, anchor, endpoint;
+     for (int j = 0; j < qss_components; ++j) {
+@@ -776,6 +776,17 @@
+             }
+         }
+         amrex::Real len = std::sqrt(composition_dot(basis[k], basis[k]));
++        if (std::getenv("ORTHO")) {
++            // Reorthogonalize before keeping directions close to roundoff.
++            for (int l = 0; l < k; ++l) {
++                const auto w = composition_dot(basis[k], basis[l]);
++                for (int j = 0; j < qss_components; ++j) {
++                    basis[k][j] -= w * basis[l][j];
++                    images[k][j] -= w * images[l][j];
++                }
++            }
++            len = std::sqrt(composition_dot(basis[k], basis[k]));
++        }
+         if (len < min_direction_norm) {
+             continue;
+         }
+@@ -794,7 +805,7 @@
+         state.e = endpoint[NumSpec];
+     }
+     // Bound the displacement relative to the last observed composition.
+-    constexpr amrex::Real negative_tolerance = 1.e-10_rt;
++    const amrex::Real negative_tolerance = std::getenv("NEG") ? std::atof(std::getenv("NEG")) : 1.e-10_rt;
+     constexpr amrex::Real max_relative_change = 0.2_rt;
+     constexpr amrex::Real trace_scale = 1.e-4_rt;
+     amrex::Real drift = -1;
+@@ -950,8 +961,8 @@
+     }
+     const auto* active = pe.count ? &pe : nullptr;
+     amrex::Real spacing = sample_turnover / amrex::max(turnover, 1.e-40_rt);
+-    const int stages = active ? 12 : qss_stages;
+-    const int wide = qss_wide_stride;
++    const int stages = std::getenv("HIST") ? std::atoi(std::getenv("HIST")) : (active ? 12 : qss_stages);
++    const int wide = std::getenv("NARROW") ? 1 : qss_wide_stride;
+     if (stages < 3 || stages > qss_stages || wide < 1 || wide > 32) return false;
+     const int before=calls;
+     int failures=0, cuts=0;
+@@ -992,7 +1003,7 @@
+         const auto type = project ? qss_step_type::projected : qss_step_type::direct;
+         const int count = project ? stages : amrex::max(1, static_cast<int>(std::ceil(dt / sample)));
+         const auto h = project ? sample : dt / count;
+-        const int substeps = amrex::max(2, stride);
++        const int substeps = amrex::max(std::getenv("ONE") ? 1 : 2, stride);
+         if (!reuse_samples) {
+             state = start;
+             if (active) active->pack(state.xn);
+--- end of experiment ---

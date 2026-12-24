@@ -1,0 +1,56 @@
+--- a/integration/QSS/actual_integrator.H
++++ b/integration/QSS/actual_integrator.H
+@@ -1079,7 +1079,14 @@
+     const amrex::Real timestep_safety_factor = 1.0e-12_rt;
+
+     int num_timesteps = 0;
++    auto anchor = state;
++    int age = 0;
++    amrex::Real elapsed = 0;
++    const int block = std::getenv("BLOCK") ? std::atoi(std::getenv("BLOCK")) : 4;
++    const amrex::Real gain = std::getenv("GAIN") ? std::atof(std::getenv("GAIN")) : 4;
++    const amrex::Real limit = std::getenv("LIMIT") ? std::atof(std::getenv("LIMIT")) : 0.02_rt;
+
++
+     while (t < (1.0_rt - timestep_safety_factor) * dt && num_timesteps < integrator_rp::ode_max_steps)
+     {
+         // Start the step with a guess that is a small factor above the previous timestep.
+@@ -1110,6 +1117,37 @@
+             break;
+         }
+         t += dt_sub;
++        if (!integrator_rp::call_eos_in_rhs && ++age == block) {
++            // The first step after a jump absorbs fast transients.
++            const auto span = elapsed + dt_sub;
++            auto factor = amrex::min(gain, (dt-t-dt_sub)/span,
++                                     (integrator_rp::ode_max_dt-dt_sub)/span);
++            amrex::Real variation = 0;
++            for (int j=0; j<NumSpec; ++j) {
++                const auto delta = state.xn[j] - anchor.xn[j];
++                variation += std::abs(delta);
++                if (delta < 0) factor = amrex::min(factor, -0.5_rt*state.xn[j]/delta);
++            }
++            factor = amrex::min(factor, limit/amrex::max(variation, 1.e-50_rt));
++            if (factor > 0.25_rt && variation > 1.e-12_rt) {
++                auto trial = state;
++                for (int j=0; j<NumSpec; ++j) {
++                    trial.xn[j] += factor*(state.xn[j]-anchor.xn[j]);
++                }
++                const auto jump = factor*span;
++                if (update_energy(state, trial, jump, qss_step_type::projected, 1.0_rt)) {
++                    state = trial;
++                    t += jump;
++                    if (std::getenv("TRACE")) std::cout << "jump " << t << " " << jump << "\n";
++                }
++            }
++            age = 0;
++            elapsed = 0;
++        } else if (age == 1) {
++            anchor = state;
++        } else {
++            elapsed += dt_sub;
++        }
+         state.time = t;
+         state.n_step = ++num_timesteps;
+     }
+--- end of experiment ---

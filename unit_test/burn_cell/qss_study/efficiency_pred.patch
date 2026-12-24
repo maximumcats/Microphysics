@@ -1,0 +1,32 @@
+--- a/integration/QSS/actual_integrator.H
++++ b/integration/QSS/actual_integrator.H
+@@ -884,7 +884,19 @@
+                 if (rates.pe.index != initial.pe.index) return false;
+                 if (pe) {
+                     pe->pack_rates(rates);
++                }
++            }
++            // Evaluate the first pair as an error check. For the remaining
++            // projected trajectory use identical damped predictor steps.
++            if (type == qss_step_type::projected && !integrator_rp::call_eos_in_rhs &&
++                (!std::getenv("WIDE_ONLY") || substeps > 2)) {
++                const auto old = state;
++                if (i == 0 && part == 0) {
++                    auto check = old;
++                    if (!forward_pair(check, rates, dt, type, calls, pe)) return false;
+                 }
++                if (!predictor(old, rates, dt, state)) return false;
++                continue;
+             }
+             if (!forward_pair(state, rates, dt, type, calls, pe)) {
+                 return false;
+@@ -992,7 +1004,7 @@
+         const auto type = project ? qss_step_type::projected : qss_step_type::direct;
+         const int count = project ? stages : amrex::max(1, static_cast<int>(std::ceil(dt / sample)));
+         const auto h = project ? sample : dt / count;
+-        const int substeps = amrex::max(2, stride);
++        const int substeps = amrex::max(std::getenv("ONE") ? 1 : 2, stride);
+         if (!reuse_samples) {
+             state = start;
+             if (active) active->pack(state.xn);
+--- end of experiment ---
