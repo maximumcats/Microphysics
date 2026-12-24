@@ -1,0 +1,7 @@
+case,network,endpoint_rhs,buffer_rhs,extra_rhs,affected_cells,max_extra_per_cell
+deck,aprox13,908120,908393,273,269,2
+deck,aprox21,2845903,2849884,3981,1354,10
+smooth,aprox13,2439896,2439896,0,0,0
+smooth,aprox21,3536560,3536560,0,0,0
+hot,aprox13,2533769,2533791,22,22,1
+hot,aprox21,2982518,2982518,0,0,0

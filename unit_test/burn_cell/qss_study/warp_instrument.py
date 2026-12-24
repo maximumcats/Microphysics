@@ -71,7 +71,21 @@ def mark(file, events):
 
 qss = integration / "QSS/actual_integrator.H"
 step = "rates.evaluate(start);"
-if "if (rates.count == 0) {" in qss.read_text():
+correction = [
+    ("middle.evaluate(state);", "E"),
+    ("return qss_trial(middle, start, state, dt, change)", "M"),
+    ("if (!qss_trial(middle, half, state, half_dt, change)) {", "D"),
+]
+if "const bool valid = qss_trial(rates, half" in qss.read_text():
+    step = "for (int i = 0; i < integrator_rp::num_timestep_iters; ++i) {"
+    correction = [
+        ("rates.evaluate(start);", "R"),
+        ("    rates.evaluate(state);\n    ++calls;", "E"),
+        ("if (qss_trial(rates, start, state, dt, change)) {", "M"),
+        ("            rates.evaluate(state);\n            ++calls;", "R"),
+        ("const bool valid = qss_trial(rates, half", "D"),
+    ]
+elif "if (rates.count == 0) {" in qss.read_text():
     step = "if (rates.count == 0) {"
     source = qss.read_text()
     for call in ("rates.evaluate(start);", "rates.evaluate(state);"):
@@ -85,9 +99,7 @@ mark(
         ("if (qss_attempt(rates, history, start, state, dt, calls)) {", "A"),
         ("if (!qss_trial(rates, start, state, dt, change)) {", "F"),
         ("if (!qss_trial(rates, start, state, half_dt, change)) {", "H"),
-        ("middle.evaluate(state);", "E"),
-        ("return qss_trial(middle, start, state, dt, change)", "M"),
-        ("if (!qss_trial(middle, half, state, half_dt, change)) {", "D"),
+        *correction,
         ("int r = active[pivot];", "P"),
     ],
 )
