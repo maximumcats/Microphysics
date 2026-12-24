@@ -144,7 +144,7 @@ a substantial speed advantage on both hotter grids.
 
 ## Refresh the draft PR table
 
-The initial pr_results.csv is for c345af5b. Run the following from the
+The current pr_results.csv is for b65edd3a. Run the following from the
 qss_study directory of the research/qss-mott checkout. Python 3.9+ is
 required. To render the stored results without building, run
 `python3 pr_summary.py pr_results.csv`.
@@ -179,3 +179,60 @@ fails on missing cases, invalid endpoints or failed executions. Inspect
 the CSV and record the tested revision before publishing the new table.
 Replace the block between the qss-table markers in the PR description.
 Refresh the separate grid timings only when rerunning test_react.
+
+## Simplifying the retry logic
+
+The reference for this comparison is e1d74b4d. The changes keep a single
+predictor and corrector for all forward steps. A failed forward pair
+halves the sample spacing. A failed projection shortens the target
+time, reusing the same samples. Reconstructing increments from the
+sample endpoints takes 19 vectors instead of 36 for the history. This
+count excludes the separate orthogonalization workspace.
+
+The table records which 5 GK, 10⁷ g/cm³ C/O cases exhausted the solver
+or failed to complete in experiments with the same 3,000-step cap.
+The 0.01 s and 1 s cases are called mott and relax in matrix.py.
+
+| Experiment | Failed at 0.01 s | Failed at 1 s |
+| --- | --- | --- |
+| Extend only the last sampled slope | aprox19, aprox21 | aprox13, aprox19, aprox21 |
+| Correct the last slope using only the preceding curvature direction | none | aprox13, aprox19, aprox21 |
+| Full extrapolation, halve spacing, no wide window | none | aprox19, aprox21 |
+| Full extrapolation, halve spacing, retain wide window | none | none |
+
+For the one-direction experiment, the correction used the difference
+between the final two second differences, with a squared norm cutoff
+of 1e-22. Only the listed cases are used to assess these rejected
+variants. The tests establish why the multi-sample calculation and
+wide window remain useful pending a future partial-equilibrium method.
+
+For the accepted change, simplified_networks.csv contains all 145 runs.
+The first 100 rows also appear in pr_results.csv for pr_summary.py.
+The 44 matrix cases used 2,097,487 RHS evaluations versus 4,812,720
+before. The 44 short cases increased from 7,147 to 8,762 and the
+12 repeated trajectories stayed at 12,130. Peak matrix half L1 dropped
+from 0.06493 to 0.02963. Maximum matrix relative energy error rose
+from 0.0380 to 0.0769. In the additional short rprox case, the energy
+increment was 1.2093e14 erg/g versus 1.6386e14 erg/g in VODE, a 26.2%
+underestimate. Its composition half L1 was 0.00146.
+
+The accepted implementation is b65edd3a. The original 100 s
+inputs_aprox13_mott deck now runs in CI with integrator.ode_max_steps=3000.
+LLVM QSS took 408 steps and 54,752 evaluations, with X(Ni56) = 0.851239
+versus 0.850809 in tight VODE. The half L1 error was 0.000499.
+GNU g++-16 also passed, at 71,110 evaluations and half L1 0.0000288.
+For the VODE reference use the tolerances in check_qss.py and
+integrator.ode_max_steps=100000. This comparison tests relaxation
+against a time-dependent network solution. No independent NSE solve
+was used.
+
+Grid settings match the earlier runs. The times below are median
+milliseconds for five runs per build on short and middle and two on
+default. Compare only within this session given differences in machine
+speed. Mean half L1 on default was 0.000494 with peak error at cell 2550.
+
+| Cells | Max T | Duration | e1d74b4d ms | b65edd3a ms | Previous max half L1 | Current max half L1 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1,728 | 3 GK | 10⁻⁷ s | 83.7 | 74.7 | 0.008% | 0.011% |
+| 512 | 4.25 GK | 10⁻⁶ s | 1,053 | 1,121 | 0.87% | 1.45% |
+| 4,096 | 5 GK | 10⁻⁵ s | 28,257 | 30,701 | 1.02% | 6.50% |
