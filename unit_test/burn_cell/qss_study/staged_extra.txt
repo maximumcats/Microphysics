@@ -1,0 +1,25 @@
+ignition_chamulak native 534 278 0.0001674 -0.001601 -0.007352
+ignition_chamulak fixed 58 74 3.96e-07 0 0.0001132
+ignition_chamulak short 19 36 1.35e-18 0 0
+ignition_chamulak repeated 2161 2486 6.663e-05 -0.0006372 -0.002927
+ignition_chamulak zero 19 54146048.0
+ignition_simple native 4357 2233 1.195e-12 0 0
+ignition_simple fixed 137 377 0.000246 0 0.001873
+ignition_simple short 19 36 1.3e-18 0 -0.0001028
+ignition_simple repeated 6123 2994 6.799e-16 0 0
+ignition_simple zero 19 84656128.0
+triple_alpha_plus_cago native 90 251 4.554e-06 7.218e-07 0.0004534
+triple_alpha_plus_cago fixed 75 223 4.26e-06 0 0.0004279
+triple_alpha_plus_cago short 19 46 2.555e-14 0 0.003912
+triple_alpha_plus_cago repeated 1780 3171 6.003e-07 9.452e-08 5.923e-05
+triple_alpha_plus_cago zero 19 4439434496.0
+powerlaw native 2132 329 9.111e-05 -0.000102 -0.0001162
+powerlaw fixed 240 135 0.0007651 0 0.002152
+powerlaw short 19 42 6.05e-18 0 4e-06
+powerlaw repeated 3155 3312 1.578e-05 -1.767e-05 -2.013e-05
+powerlaw zero 19 64000000.0
+rprox native 347 1155 1.634e-05 4.932e-06 0.0002141
+rprox fixed 347 1200 1.681e-05 0 0.0002199
+rprox short 57 231 3.545e-05 7.3e-08 0.006924
+rprox repeated 1322 3537 5.934e-07 1.79e-07 7.774e-06
+rprox zero 58 164976452700000.0
