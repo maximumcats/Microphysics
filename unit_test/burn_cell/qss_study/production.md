@@ -141,3 +141,41 @@ The small short-grid speed difference between the two adaptive builds
 needs more repetitions to establish significance. Upstream QSS aborted
 on the default grid. The principal win there is completion. VODE retains
 a substantial speed advantage on both hotter grids.
+
+## Refresh the draft PR table
+
+The initial pr_results.csv is for c345af5b. Run the following from the
+qss_study directory of the research/qss-mott checkout. Python 3.9+ is
+required. To render the stored results without building, run
+`python3 pr_summary.py pr_results.csv`.
+
+For new measurements, set SRC to the absolute path of a separate checkout
+of the candidate solver. Use the normal AMReX build environment with
+AMREX_HOME set. The following Bash commands create isolated burn_cell
+directories. Use GNU make (gmake on macOS) and a serial CPU build.
+
+```bash
+set -eu
+builds=$(mktemp -d)
+revision=$(git -C "$SRC" rev-parse --short HEAD)
+for net in aprox13 aprox19 aprox21 iso7; do
+    target="$builds/$net/QSS"
+    mkdir -p "$target"
+    cp "$SRC"/unit_test/burn_cell/{GNUmakefile,Make.package,main.cpp,burn_cell.H,_parameters,inputs_$net} "$target/"
+    gmake -C "$target" -j4 COMP=llvm USE_MPI=FALSE USE_OMP=FALSE \
+        MICROPHYSICS_HOME="$SRC" NETWORK_DIR="$net" INTEGRATOR_DIR=QSS
+done
+python3 pr_summary.py "$builds/$revision.csv" --builds "$builds" > "$builds/table.md"
+cat "$builds/table.md"
+```
+
+With GNU builds pass --executable main3d.gnu.ex. The runner uses the
+candidate's ordinary QSS defaults and compares to the frozen tight VODE
+rows in matrix.jsonl, short_burns.jsonl and repeated.jsonl. Keep network
+definitions, decks and physics consistent with those references. A change
+to these requires fresh reference runs. Repeated cases measure total RHS
+calls over 100 burns and errors in the final reported outputs. The script
+fails on missing cases, invalid endpoints or failed executions. Inspect
+the CSV and record the tested revision before publishing the new table.
+Replace the block between the qss-table markers in the PR description.
+Refresh the separate grid timings only when rerunning test_react.
