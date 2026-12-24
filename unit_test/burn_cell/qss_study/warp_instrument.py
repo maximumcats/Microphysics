@@ -92,6 +92,9 @@ elif "if (rates.count == 0) {" in qss.read_text():
         source = source.replace(call, "lane_trace += 'R'; " + call)
     qss.write_text(source)
 
+if "reactions.evaluate(state);" in qss.read_text():
+    correction.append(("reactions.evaluate(state);", "I"))
+
 mark(
     "QSS/actual_integrator.H",
     [

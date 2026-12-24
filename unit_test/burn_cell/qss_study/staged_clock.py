@@ -44,7 +44,10 @@ for net in networks:
             ]
             if net == "iso7":
                 args = [a for a in args if not a.startswith("amrex.fpe_trap_")]
-            if method == "VODE":
+            if method == "native":
+                # Retain the input deck tolerances and Jacobian.
+                args += ["integrator.ode_max_steps=100000", "amrex.signal_handling=0"]
+            elif method == "VODE":
                 args += [
                     "integrator.ode_max_steps=100000",
                     "integrator.rtol_spec=1e-8",
@@ -53,7 +56,20 @@ for net in networks:
                 ]
             else:
                 args.append("integrator.ode_max_steps=3000")
-            log = subprocess.check_output(args, cwd=root / net / method, text=True)
+            if steps > 1:
+                args.append("amrex.signal_handling=0")
+            try:
+                log = subprocess.check_output(
+                    args, cwd=root / net / method, text=True, stderr=subprocess.STDOUT
+                )
+            except subprocess.CalledProcessError as exc:
+                if "integration failed" not in exc.stdout or not (
+                    method == "native" or steps > 1
+                ):
+                    raise
+                print(net, t, method, exc.stdout[-400:], file=sys.stderr)
+                out.writerow([net, t, method, "failed", "", "", ""])
+                continue
             trials = [s.split() for s in log.splitlines() if s.startswith("trial ")]
             assert len(trials) == 4 * steps, log[-400:]
             # Each group of four starts from the same incoming burn state.
