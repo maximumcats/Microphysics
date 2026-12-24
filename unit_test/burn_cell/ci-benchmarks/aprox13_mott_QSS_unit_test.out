@@ -1,5 +1,5 @@
-Initializing AMReX (3a2daf3f7665)...
-AMReX (3a2daf3f7665) initialized
+Initializing AMReX (9f4dc561796f)...
+AMReX (9f4dc561796f) initialized
 starting the single zone burn...
 Maximum Time (s): 100
 State Density (g/cm^3): 10000000
@@ -33,46 +33,46 @@ RHS at t = 0
   Ni56 -3.889639522e-27
 integration summary: 
 dens: 10000000 temp: 5000000000
-energy released: 6.541799821e+17
-number of steps taken: 1265
-number of f evaluations: 1266
+energy released: 6.541799822e+17
+number of steps taken: 641
+number of f evaluations: 641
 ------------------------------------
 successful? 1
- - Hnuc = 6.541799821e+15
- - added e = 6.541799821e+17
+ - Hnuc = 6.541799822e+15
+ - added e = 6.541799822e+17
  - final T = 5000000000
 ------------------------------------
 e initial = 1.328677169e+18
 e final =   1.982857151e+18
 ------------------------------------
 new mass fractions: 
-He4 0.04129594191
-C12 1.891873042e-07
-O16 7.519834775e-07
-Ne20 9.08352187e-09
-Mg24 4.072337688e-06
-Si28 0.008131180011
-S32 0.01341589988
-Ar36 0.01043788762
-Ca40 0.0198364289
-Ti44 0.0004344851311
-Cr48 0.003588685632
-Fe52 0.05204526775
-Ni56 0.8508092006
+He4 0.04129594172
+C12 1.891873012e-07
+O16 7.519834894e-07
+Ne20 9.083522235e-09
+Mg24 4.072337835e-06
+Si28 0.008131180265
+S32 0.01341590024
+Ar36 0.01043788785
+Ca40 0.01983642924
+Ti44 0.0004344851366
+Cr48 0.00358868566
+Fe52 0.05204526792
+Ni56 0.8508091994
 ------------------------------------
 species creation rates: 
-omegadot(He4): 0.0004129594191
+omegadot(He4): 0.0004129594172
 omegadot(C12): -0.004999998108
 omegadot(O16): -0.00499999248
-omegadot(Ne20): 9.08352187e-11
-omegadot(Mg24): 4.072337688e-08
-omegadot(Si28): 8.131180011e-05
-omegadot(S32): 0.0001341589988
-omegadot(Ar36): 0.0001043788762
-omegadot(Ca40): 0.000198364289
-omegadot(Ti44): 4.344851311e-06
-omegadot(Cr48): 3.588685632e-05
-omegadot(Fe52): 0.0005204526775
-omegadot(Ni56): 0.008508092006
-number of steps taken: 1265
-AMReX (3a2daf3f7665) finalized
+omegadot(Ne20): 9.083522235e-11
+omegadot(Mg24): 4.072337835e-08
+omegadot(Si28): 8.131180265e-05
+omegadot(S32): 0.0001341590024
+omegadot(Ar36): 0.0001043788785
+omegadot(Ca40): 0.0001983642924
+omegadot(Ti44): 4.344851366e-06
+omegadot(Cr48): 3.58868566e-05
+omegadot(Fe52): 0.0005204526792
+omegadot(Ni56): 0.008508091994
+number of steps taken: 641
+AMReX (9f4dc561796f) finalized

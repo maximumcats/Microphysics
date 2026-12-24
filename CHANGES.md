@@ -10,7 +10,7 @@
 
   * integrators
 
-    * QSS: damp shared reaction directions, predict self-heating steps and retain explicit sampling for net-only networks (#2167)
+    * QSS: damp shared reaction directions, predict timesteps from accepted changes and retain explicit sampling for net-only networks (#2167)
     * Rosenbrock: small optimizations (#2084)
     * Rosenbrock: specalize stage loops at compile time (#2121)
     * Rosenbrock: add `reject_scale` to stage rejection logic (#2119)
