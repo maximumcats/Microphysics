@@ -1,0 +1,41 @@
+--- a/integration/QSS/actual_integrator.H
++++ b/integration/QSS/actual_integrator.H
+@@ -338,11 +338,11 @@
+ // products. Discard nearly dependent directions to avoid amplifying noise.
+ template <typename BurnT>
+ AMREX_GPU_HOST_DEVICE AMREX_INLINE
+-bool extrapolate (BurnT& state, const qss_history_t& history, amrex::Real ratio)
++bool extrapolate (BurnT& state, const qss_history_t& history, amrex::Real ratio, int last)
+ {
+     constexpr amrex::Real min_direction_norm = 1.e-11_rt;
+-    constexpr int last = qss_stages;
+-    qss_vector_t basis[last-2], images[last-2], curvature, anchor, endpoint;
++
++    qss_vector_t basis[qss_stages-2], images[qss_stages-2], curvature, anchor, endpoint;
+     for (int j = 0; j < qss_components; ++j) {
+         curvature[j] = history.delta(last, j) - history.delta(last-1, j);
+         anchor[j] = history.y[last][j] + (ratio - last) * history.delta(last, j);
+@@ -556,9 +556,11 @@
+         // Direct steps cover dt. For longer intervals we only sample
+         // the beginning, keeping the individual forward steps small.
+         const auto sample = spacing * stride;
+-        const bool project = dt > qss_stages * sample;
++        const int stages = stride == 1 ? qss_stages : (std::getenv("DEPTH") ? std::atoi(std::getenv("DEPTH")) : qss_stages);
++        if (stages<3 || stages>qss_stages) return false;
++        const bool project = dt > stages * sample;
+         const auto type = project ? qss_step_type::projected : qss_step_type::direct;
+-        const int count = project ? qss_stages : amrex::max(1, static_cast<int>(std::ceil(dt / sample)));
++        const int count = project ? stages : amrex::max(1, static_cast<int>(std::ceil(dt / sample)));
+         const auto h = project ? sample : dt / count;
+         const int substeps = amrex::max(2, stride);
+         if (!reuse_samples) {
+@@ -584,7 +586,7 @@
+         }
+
+         // A direct step is already at the target time.
+-        const bool valid = !project || extrapolate(state, history, dt / h);
++        const bool valid = !project || extrapolate(state, history, dt / h, count);
+         if (valid && update_energy(start, state, dt, type, turnover)) {
+             return true;
+         }
+--- end of experiment ---

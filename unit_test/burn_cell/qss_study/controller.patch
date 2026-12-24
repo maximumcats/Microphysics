@@ -1,0 +1,117 @@
+--- a/integration/QSS/actual_integrator.H
++++ b/integration/QSS/actual_integrator.H
+@@ -419,7 +419,7 @@
+     if (pe && !pe->restore(full)) return false;
+     auto predicted = evaluate_rhs(full, calls);
+ #ifdef NEW_NETWORK_IMPLEMENTATION
+-    if (pe) { reduce_rates(full, predicted, dt, pe); pe->pack_rates(predicted); }
++    if (pe) { if (!std::getenv("FAST")) reduce_rates(full, predicted, dt, pe); pe->pack_rates(predicted); }
+ #endif
+
+     // Compute the corrector state as an in-place update on the predictor.
+@@ -559,11 +559,11 @@
+     }
+
+     AMREX_GPU_HOST_DEVICE AMREX_INLINE
+-    amrex::Real last_change () const
++    amrex::Real last_change (int last) const
+     {
+         amrex::Real change = 0;
+         for (int j = 0; j < NumSpec; ++j) {
+-            change += std::abs(delta(qss_stages, j));
++            change += std::abs(delta(last, j));
+         }
+         return change;
+     }
+@@ -584,11 +584,11 @@
+ // products. Discard nearly dependent directions to avoid amplifying noise.
+ template <typename BurnT>
+ AMREX_GPU_HOST_DEVICE AMREX_INLINE
+-bool extrapolate (BurnT& state, const qss_history_t& history, amrex::Real ratio)
++bool extrapolate (BurnT& state, const qss_history_t& history, amrex::Real ratio, int last)
+ {
+     constexpr amrex::Real min_direction_norm = 1.e-11_rt;
+-    constexpr int last = qss_stages;
+-    qss_vector_t basis[last-2], images[last-2], curvature, anchor, endpoint;
++
++    qss_vector_t basis[qss_stages-2], images[qss_stages-2], curvature, anchor, endpoint;
+     for (int j = 0; j < qss_components; ++j) {
+         curvature[j] = history.delta(last, j) - history.delta(last-1, j);
+         anchor[j] = history.y[last][j] + (ratio - last) * history.delta(last, j);
+@@ -716,7 +716,7 @@
+                 if (pe && !pe->restore(full)) return false;
+                 rates = evaluate_rhs(full, calls);
+                 if (pe) {
+-                    reduce_rates(full,rates,dt,pe);
++                    if (!std::getenv("FAST")) reduce_rates(full,rates,dt,pe);
+                     pe->pack_rates(rates);
+                 }
+             }
+@@ -768,6 +768,11 @@
+     }
+     const auto* active = pe.count ? &pe : nullptr;
+     amrex::Real spacing = sample_turnover / amrex::max(turnover, 1.e-40_rt);
++    const int stages = active && std::getenv("STAGES") ? std::atoi(std::getenv("STAGES")) : qss_stages;
++    const int wide = active && std::getenv("WIDE") ? std::atoi(std::getenv("WIDE")) : qss_wide_stride;
++    if (stages < 3 || stages > qss_stages || wide < 1 || wide > 32) return false;
++    const int before=calls;
++    int failures=0, cuts=0;
+     int stride = 1;
+     qss_history_t history;
+     auto sampled = start;
+@@ -792,9 +797,9 @@
+         // Direct steps cover dt. For longer intervals we only sample
+         // the beginning, keeping the individual forward steps small.
+         const auto sample = spacing * stride;
+-        const bool project = dt > qss_stages * sample;
++        const bool project = dt > stages * sample;
+         const auto type = project ? qss_step_type::projected : qss_step_type::direct;
+-        const int count = project ? qss_stages : amrex::max(1, static_cast<int>(std::ceil(dt / sample)));
++        const int count = project ? stages : amrex::max(1, static_cast<int>(std::ceil(dt / sample)));
+         const auto h = project ? sample : dt / count;
+         const int substeps = amrex::max(2, stride);
+         if (!reuse_samples) {
+@@ -802,16 +807,16 @@
+             if (active) active->pack(state.xn);
+             if (!sample_interval(state, initial, h, count, substeps, type, history, calls, active)) {
+                 // Refine the forward steps without shrinking the target dt.
+-                spacing = 0.5_rt * h / stride;
++                ++failures; spacing = 0.5_rt * h / stride;
+                 continue;
+             }
+             if (project) {
+                 // Near equilibrium large opposing fluxes can leave tiny
+                 // increments. Observe a longer window before extrapolating.
+                 if (qss_has_split_rates && stride == 1 &&
+-                    dt > count * qss_wide_stride * spacing &&
+-                    history.last_change() < min_sample_change) {
+-                    stride = qss_wide_stride;
++                    wide > 1 && dt > count * wide * spacing &&
++                    history.last_change(count) < min_sample_change) {
++                    stride = wide;
+                     continue;
+                 }
+                 sampled = state;
+@@ -821,18 +826,19 @@
+         }
+
+         // A direct step is already at the target time.
+-        bool valid = !project || extrapolate(state, history, dt / h);
++        bool valid = !project || extrapolate(state, history, dt / h, count);
+         if (valid && active) {
+             valid = active->restore(state);
+         }
+         if (valid && update_energy(start, state, dt, type, turnover)) {
++            if (std::getenv("TRACE")) std::cout<<"cost "<<time<<" "<<dt<<" "<<pe.count<<" "<<calls-before<<" "<<failures<<" "<<cuts<<" "<<stride<<" "<<project<<"\n";
+             if (active) std::cout<<"acceptedPE "<<dt<<" "<<pe.count<<" "<<pe.peak<<"\n";
+             return true;
+         }
+
+         // Shorten the target interval. Reuse the trajectory only while
+         // the target is still beyond the last sample.
+-        dt *= integrator_rp::dt_cut_factor;
++        ++cuts; dt *= integrator_rp::dt_cut_factor;
+         reuse_samples = project && dt > count * h;
+         if (!reuse_samples) {
+             stride = 1;
+--- end of experiment ---
