@@ -1,5 +1,42 @@
 # Adaptive explicit QSS experiments
 
+## Short self-heating burns
+
+Run `python3 short_burns.py` for offline checks. To repeat, run
+`python3 matrix.py` first, then `python3 short_burns.py WORK` using its
+printed build directory. This writes short_burns.jsonl and short_burns.csv
+under WORK. The saved JSON lines include all final mass fractions and the
+elapsed nanoseconds inside burner(), including solver diagnostic output.
+
+The matrix driver enables `study.quick=1` for feedback runs. If the initial
+total destruction rate times the requested duration is at most 0.001 and
+the duration is within ode_max_dt, try one explicit predictor-corrector
+pair over the whole burn. In addition to the regular checks, require the
+absolute predictor-corrector difference for every initially trace species
+to stay within atol_spec. Failure restores the ordinary initial step and
+subdivision count. The trial uses one iteration of the retry budget.
+
+The trace check matters. In the initial experiment without this check,
+a 100 microsecond helium burn at 3 GK and density 1e6 g/cm^3 underestimated
+the energy release by about 94% on iso7. Newly produced species were initially
+below the relative error test threshold. All 24 longer carbon, helium and
+oxygen tests (10 and 100 times the short duration) now use multiple steps.
+
+Across the 44 short tests the largest errors against tighter VODE were
+0.0000163 in half L1, 4.08% in energy and 0.000455% in temperature. The
+5% energy check in short_burns.py is an empirical regression threshold.
+The longer cases informed the guard, so further independent validation
+is needed, particularly for consecutive burns and weak reactions.
+
+For the 12 shortest carbon, helium and oxygen cases the quick path took
+two RHS calls versus 36 with ordinary startup. Median observed times
+were 25.8 microseconds for quick QSS, 75.3 for ordinary startup and
+64.0 for VODE using the input deck tolerances. These are single observations
+per case, with other network tests running concurrently. They include I/O
+and do not measure application throughput. The mixed and hot cases needed
+145 to 410 QSS calls and generally ran slower than deck VODE. Only the
+20 base cases include deck VODE and ordinary startup timings.
+
 ## Cross-network feedback controller
 
 Run `python3 check_matrix.py` here to check the saved endpoints and regenerate
@@ -62,8 +99,14 @@ Their sum is 1,600,202 out of 1,922,560 attempted updates. The reused column
 counts 279,288 additional updates avoided on retries, including retries
 that subsequently failed. These are work counts, not timings.
 
-The iso7 cool case took 2,205 outer steps, 276,505 attempted
-inner updates and 555,216 calls, down from 965,047.
+The current version also shares the initial split RHS with the first
+predictor on each attempt. The saved_rhs column counts skipped evaluations.
+This removed another 42,728 calls from the 44 feedback runs for a total of
+3,816,444 (median 28,883), with identical printed endpoints to 782e6c62.
+The iso7 cool case took 2,205 outer steps, 276,505 attempted inner
+updates and 540,886 calls, down from 965,047. Relaxing direct discrepancy
+limits fourfold caused the aprox21 deck to exceed the Ye regression limit,
+so the original limits remain in place.
 
 In a separate trial, reducing wide_stride from 32 to 8 in advance.H caused
 both aprox19 and aprox21 to hit the 3000-step cap on the one-second relax

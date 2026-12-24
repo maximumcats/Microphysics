@@ -39,14 +39,15 @@ def sampling(out):
     return dict(direct=direct, ordinary=ordinary, wide=wide, reused=reused)
 
 
-def run(work, network, method, case, analytic=False):
+def run(work, network, method, case, analytic=False, quick=True, timed=False, reference=True,
+        cases=CASES):
     names = species(network)
     deck = "inputs_" + network
     args = ["./main3d.llvm.ex", deck, "unit_test.nsteps=1", "unit_test.tfirst=0",
             "integrator.burner_verbose=1", "integrator.call_eos_in_rhs=1",
             "amrex.signal_handling=0", "integrator.ode_max_steps=3000"]
-    if CASES[case]:
-        temp, rho, duration, heat, initial = CASES[case]
+    if cases[case]:
+        temp, rho, duration, heat, initial = cases[case]
         assert set(initial).issubset(names)
         args += [f"unit_test.temperature={temp}", f"unit_test.density={rho}",
                  f"unit_test.tmax={duration}", f"integrator.call_eos_in_rhs={int(heat)}"]
@@ -54,10 +55,11 @@ def run(work, network, method, case, analytic=False):
     if method == "VODE":
         if analytic:
             args.append("integrator.jacobian=1")
-        args += ["integrator.ode_max_steps=100000", "integrator.rtol_spec=1e-8",
-                 "integrator.atol_spec=1e-12", "integrator.rtol_enuc=1e-8"]
+        if reference:
+            args += ["integrator.ode_max_steps=100000", "integrator.rtol_spec=1e-8",
+                     "integrator.atol_spec=1e-12", "integrator.rtol_enuc=1e-8"]
     else:
-        args += ["integrator.atol_spec=1e-6", "study.enabled=1", "study.budget=1.4",
+        args += [f"study.quick={int(quick)}", "integrator.atol_spec=1e-6", "study.enabled=1", "study.budget=1.4",
                  "study.subdivisions=2", f"study.feedback={int(method == 'feedback')}",
                  "integrator.num_timestep_iters=60", "integrator.dt_max_change_factor=1.5"]
     directory = work / network / ("VODE" if method == "VODE" else "QSS")
@@ -78,12 +80,15 @@ def run(work, network, method, case, analytic=False):
                    micro=int(micro), drift=drift, h_min=low, h_max=high)
         if method == "feedback":
             row.update(sampling(out))
+            row["saved_rhs"] = int(re.search(r"^saved_rhs (.+)", out, re.M)[1])
     if result.returncode:
         return dict(row, status="limit" if row.get("steps", 0) >= 3000 else "failed")
 
     def read(label):
         return float(re.search("^ *" + re.escape(label) + r" +(\S+)", out, re.M)[1])
 
+    if timed:
+        row["ns"] = int(read("burn_ns"))
     final = out.split("new mass fractions:")[-1].split("species creation rates:")[0]
     x = dict((n, float(v)) for n, v in re.findall(r"^(\w+) +(\S+)", final, re.M) if n in names)
     if set(x) != set(names) or (method != "VODE" and not stats):
@@ -103,7 +108,7 @@ def compare(ref, trial):
     """Score a completed trial over all species including light particles."""
     report = {k: trial.get(k) for k in ("network", "case", "method", "status", "reached",
                                        "steps", "micro", "calls", "projected", "drift",
-                                       "direct", "ordinary", "wide", "reused")}
+                                       "direct", "ordinary", "wide", "reused", "saved_rhs")}
     report.update(reference=ref["status"], jacobian=ref.get("jacobian"),
                   ref_calls=ref.get("calls"), tv=None, dNi=None, dYe=None, dT=None, dE=None)
     if ref["status"] != "ok" or trial["status"] != "ok":

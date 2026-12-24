@@ -14,7 +14,14 @@ auto dot = [](const Vector &basis, const Vector &images) {
 // Evaluate once for the starting composition, including on a restart.
 amrex::Array1D<Real, 1, NumSpec> loss0, gain0;
 Real heat0;
-evaluate_rhs(state_0, loss0, gain0, heat0);
+if (feedback && num_timesteps == 0) {
+    loss0 = f_minus_init;
+    gain0 = f_plus_init;
+    heat0 = dedt_init;
+    ++saved_rhs;
+} else {
+    evaluate_rhs(state_0, loss0, gain0, heat0);
+}
 Real turnover = 0;
 for (int n = 1; n <= NumSpec; ++n) {
     turnover += loss0(n);
@@ -26,6 +33,15 @@ const Real spacing = budget / std::max(turnover, 1.e-40_rt);
 // A failed *stage* first shortens the inner step. A failed extrapolation
 // shortens the outer interval. Neither change survives an accepted step.
 int parts = subdivisions;
+// Try the entire interval for small initial turnover. Newly formed
+// species can ignite even when the initial source is tiny.
+const Real startup_dt = dt_sub;
+bool trial = feedback && quick && num_timesteps == 0 &&
+             dt <= integrator_rp::ode_max_dt && turnover * dt <= 1.e-3_rt;
+if (trial) {
+    dt_sub = dt;
+    parts = 1;
+}
 int stride = 1;
 constexpr int wide_stride = 32;
 // Strong reactions conserve charge. Allow physical changes from weak
@@ -45,6 +61,11 @@ Vector increments[stages], samples[stages];
 auto sampled_state = state_0;
 int cached_stride = 0, cached_split = 0;
 for (; timestep_iter < integrator_rp::num_timestep_iters; ++timestep_iter) {
+    if (trial && timestep_iter > 0) {
+        trial = false;
+        dt_sub = startup_dt;
+        parts = subdivisions;
+    }
     ++attempts;
     state = state_0;
     // Cover short intervals directly, without skipping any part of the burn.
@@ -78,7 +99,14 @@ for (; timestep_iter < integrator_rp::num_timestep_iters; ++timestep_iter) {
             amrex::Array1D<Real, 1, NumSpec> loss, gain;
             Real de;
             const Real now = t + i * h + part * step;
-            if (!predictor(old, loss, gain, de, now, step, state)) {
+            const bool cached = feedback && i == 0 && part == 0;
+            if (cached) {
+                loss = loss0;
+                gain = gain0;
+                de = heat0;
+                ++saved_rhs;
+            }
+            if (!predictor(old, loss, gain, de, now, step, state, cached)) {
                 ok = false;
                 break;
             }
@@ -105,6 +133,11 @@ for (; timestep_iter < integrator_rp::num_timestep_iters; ++timestep_iter) {
             }
             for (int j = 0; j < NumSpec; ++j) {
                 if (!std::isfinite(state.xn[j]) || !std::isfinite(pred.xn[j]) || state.xn[j] < 0) {
+                    ok = false;
+                    break;
+                }
+                if (trial && old.xn[j] < integrator_rp::atol_spec &&
+                    std::abs(pred.xn[j] - state.xn[j]) > integrator_rp::atol_spec) {
                     ok = false;
                     break;
                 }

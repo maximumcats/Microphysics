@@ -15,6 +15,13 @@ SPECIES = "He4 C12 O16 Ne20 Mg24 Si28 S32 Ar36 Ca40 Ti44 Cr48 Fe52 Ni56".split()
 def instrument(directory):
     """Reuse the existing QSS driver and initialization in an isolated source copy."""
     source = (ROOT / "integration/QSS/actual_integrator.H").read_text()
+    # Let the predictor consume a split RHS already evaluated at the
+    # same state. Keep the stock predictor arithmetic in one place.
+    pos = source.index("bool predictor (")
+    end = source.index("    // Compute the predictor state.", pos)
+    predictor = source[pos:end].replace("BurnT& state)", "BurnT& state, bool cached = false)")
+    predictor = predictor.replace("    evaluate_rhs(", "    if (!cached) evaluate_rhs(")
+    source = source[:pos] + predictor + source[end:]
     start = source.index("        // Calculate the quasi")
     end = source.index("        // If we didn", start)
     source = source[:start] + '''
@@ -37,7 +44,9 @@ def instrument(directory):
     bool study = false;
     params.query("enabled", study);
     amrex::Real budget{}, peak_drift{}, min_spacing = dt, max_spacing = 0;
-    bool feedback = false;
+    bool feedback = false, quick = false;
+    params.query("quick", quick);
+    int saved_rhs = 0;
     int subdivisions = 1;
     int direct_steps = 0, ordinary_steps = 0, wide_steps = 0, reused_steps = 0;
     int attempts = 0, micro_steps = 0, projected = 0;
@@ -56,6 +65,7 @@ def instrument(directory):
     pos = source.index("    // Subtract off the initial energy")
     source = source[:pos] + '''
     state.n_rhs = study_calls;
+    std::cout << "saved_rhs " << saved_rhs << std::endl;
     std::cout << "sampling " << direct_steps << " " << ordinary_steps << " "
               << wide_steps << " " << reused_steps << std::endl;
     std::cout << "stats " << t << " " << num_timesteps << " " << study_calls
@@ -71,6 +81,20 @@ def instrument(directory):
                                              '#include "study.H"\n#include <burn_cell.H>'))
 
 
+def add_timer(directory):
+    path = directory / "burn_cell.H"
+    source = (CELL / "burn_cell.H").read_text()
+    call = "        burner(burn_state, dt);"
+    assert source.count(call) == 1
+    path.write_text("#include <chrono>\n" + source.replace(call, """
+        auto begin_burn = std::chrono::steady_clock::now();
+        burner(burn_state, dt);
+        auto elapsed = std::chrono::steady_clock::now() - begin_burn;
+        std::cout << "burn_ns " << std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()
+                  << std::endl;
+"""))
+
+
 def build(work, method, network="aprox13"):
     directory = work / method
     directory.mkdir()
@@ -80,6 +104,7 @@ def build(work, method, network="aprox13"):
     shutil.copy(CELL.parent / "_parameters", work)
     if method == "QSS":
         instrument(directory)
+    add_timer(directory)
     with (directory / "build.log").open("w") as log:
         subprocess.run([shutil.which("gmake") or "make", "-j4", "COMP=llvm",
                         f"MICROPHYSICS_HOME={ROOT}", f"NETWORK_DIR={network}",

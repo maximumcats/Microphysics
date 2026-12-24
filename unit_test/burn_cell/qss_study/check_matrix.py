@@ -31,7 +31,7 @@ def check(directory):
         if m != "VODE":
             if CASES[c] and not math.isclose(r["reached"], CASES[c][2]):
                 raise ValueError((key, "short burn"))
-            extra = r["calls"] - 1 - r["steps"]
+            extra = r["calls"] + r.get("saved_rhs", 0) - 1 - r["steps"]
             if not r["micro"] <= extra <= 2 * r["micro"]:
                 raise ValueError((key, "RHS accounting"))
     if expected:
