@@ -104,6 +104,19 @@ amrex::Real alpha (const amrex::Real& r)
     }
 }
 
+#ifdef NEW_NETWORK_IMPLEMENTATION
+constexpr amrex::Real qss_temperature_limit = 0.002_rt;
+constexpr amrex::Real qss_composition_limit = 0.006_rt;
+
+AMREX_GPU_HOST_DEVICE AMREX_INLINE
+amrex::Real qss_species_limit (amrex::Real x)
+{
+    return 0.1_rt * (x + 1.e-4_rt);
+}
+#else
+constexpr amrex::Real qss_temperature_limit = 0.02_rt;
+#endif
+
 template <typename BurnT>
 AMREX_GPU_HOST_DEVICE AMREX_INLINE
 bool check_thermodynamics (const BurnT& start, BurnT& state, bool needs_eos)
@@ -113,7 +126,6 @@ bool check_thermodynamics (const BurnT& start, BurnT& state, bool needs_eos)
     }
     if (integrator_rp::call_eos_in_rhs) {
         constexpr amrex::Real max_energy_change = 0.1_rt;
-        constexpr amrex::Real max_temperature_change = 0.02_rt;
         if (std::abs(state.e - start.e) > max_energy_change * std::abs(start.e)) {
             return false;
         }
@@ -121,7 +133,7 @@ bool check_thermodynamics (const BurnT& start, BurnT& state, bool needs_eos)
             eos(eos_input_re, state);
         }
         if (!amrex::Math::isfinite(state.T) || state.T > integrator_rp::MAX_TEMP ||
-            std::abs(state.T - start.T) > max_temperature_change * start.T) {
+            std::abs(state.T - start.T) > qss_temperature_limit * start.T) {
             return false;
         }
     }
@@ -398,7 +410,7 @@ struct qss_reaction_set_t {
         for (int j = 0; j < NumSpec; ++j) {
             const auto dx = aion[j] * x[j];
             change += std::abs(dx);
-            if (std::abs(dx) > 0.1_rt * (start.xn[j] + 1.e-4_rt)) {
+            if (std::abs(dx) > qss_species_limit(start.xn[j])) {
                 return false;
             }
             state.xn[j] = start.xn[j] + dx;
@@ -417,9 +429,8 @@ AMREX_GPU_HOST_DEVICE AMREX_INLINE
 bool qss_trial (const qss_reaction_set_t& rates, const BurnT& start, BurnT& state,
                 amrex::Real dt, amrex::Real& change)
 {
-    constexpr amrex::Real max_change = 0.006_rt;
     state = start;
-    if (!rates.advance(start, state, dt, change) || change > max_change) {
+    if (!rates.advance(start, state, dt, change) || change > qss_composition_limit) {
         return false;
     }
     normalize_abundances_burn(state);
@@ -428,16 +439,27 @@ bool qss_trial (const qss_reaction_set_t& rates, const BurnT& start, BurnT& stat
 
 struct qss_history_t {
     amrex::Real dt = 0;
+    amrex::Real next_dt = 0;
     amrex::Real dx[NumSpec]{};
 
     template <typename BurnT>
     AMREX_GPU_HOST_DEVICE AMREX_INLINE
     void save (const BurnT& start, const BurnT& state, amrex::Real h)
     {
+        // Estimate how much of each trial limit the last step used.
+        // Use the new abundances for the next step's species limits.
         dt = h;
+        amrex::Real total = 0;
+        auto fraction = std::abs(state.T - start.T) / (qss_temperature_limit * start.T);
         for (int j = 0; j < NumSpec; ++j) {
             dx[j] = state.xn[j] - start.xn[j];
+            total += std::abs(dx[j]);
+            fraction = amrex::max(fraction, std::abs(dx[j]) / qss_species_limit(state.xn[j]));
         }
+        fraction = amrex::max(fraction, total / qss_composition_limit);
+
+        // Leave room for acceleration. The usual growth cap still applies.
+        next_dt = fraction > 0 ? 0.75_rt * h / fraction : integrator_rp::ode_max_dt;
     }
 
     // Small displacements can hide rapid changes in trace species.
@@ -488,8 +510,7 @@ bool qss_attempt (const qss_reaction_set_t& rates, const qss_history_t& history,
     middle.evaluate(state);
     ++calls;
     if (midpoint) {
-        return qss_trial(middle, start, state, dt, change) &&
-               std::abs(state.T - start.T) <= 0.002_rt * start.T;
+        return qss_trial(middle, start, state, dt, change);
     }
 
     // Cancel the leading error of the full step with two half steps.
@@ -958,6 +979,11 @@ void actual_integrator (BurnT& state, amrex::Real dt, const bool is_retry=false)
 
         dt_sub *= integrator_rp::dt_max_change_factor;
 
+#ifdef NEW_NETWORK_IMPLEMENTATION
+        if (history.dt > 0) {
+            dt_sub = amrex::min(dt_sub, history.next_dt);
+        }
+#endif
         dt_sub = amrex::min(dt_sub, integrator_rp::ode_max_dt);
 
         // Prevent the timestep from overshooting the final time.

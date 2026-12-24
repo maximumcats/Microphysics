@@ -74,8 +74,12 @@ Presently, allowed integrators are:
   QSS computes the energy release from the composition change using
   the network's energy conversion and accounts for thermal neutrino
   losses when enabled. It checks mass drift before normalization.
-  Limits on the size of composition and thermodynamic changes control
-  the step size. They do not guarantee a particular integration error.
+  For self-heating burns, each trial limits temperature changes to
+  0.2%. QSS estimates the next step from the fraction of the temperature,
+  total composition and individual species limits used by the accepted
+  step. It targets 75% of the most restrictive limit, subject to the
+  usual growth cap. All trial checks still apply. These limits do not
+  guarantee a particular integration error.
 
   **Networks with only net derivatives**
 
