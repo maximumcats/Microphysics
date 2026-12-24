@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 8dd31cf78dc8bde6c0661b9b0d8d8542b57cbbed
+          ref: 9aa78cd1ba7f74465d840f5518be0e1d16394275
       - run: |
           git clone --branch development --depth 1 https://github.com/AMReX-Codes/amrex.git external/amrex
           echo "AMREX_HOME=${GITHUB_WORKSPACE}/external/amrex" >> "$GITHUB_ENV"
