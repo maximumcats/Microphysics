@@ -38,4 +38,5 @@ if __name__ == "__main__":
         cases = read(name, "cases", 100)
         for suite in ("matrix", "short_burns", "repeated"):
             report(name, suite, [r for r in cases if r["suite"] == suite])
-        report(name, "grid", read(name, "grid", 52))
+        if name not in ("smallstep", "doubled"):
+            report(name, "grid", read(name, "grid", 52))

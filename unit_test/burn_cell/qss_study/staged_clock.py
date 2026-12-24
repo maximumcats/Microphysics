@@ -9,29 +9,34 @@ from pathlib import Path
 from matrix import species
 
 root = Path(sys.argv[1])
+helium = "--helium" in sys.argv[2:]
+methods = [a for a in sys.argv[2:] if a != "--helium"]
+networks = ("aprox13", "iso7") if helium else ("aprox13", "aprox19", "aprox21", "iso7")
+times = (1.0e-5, 5.0e-5, 0.01) if helium else (0.01, 1.0)
+composition = {"He4": 1.0} if helium else {"C12": 0.5, "O16": 0.5}
 out = csv.writer(sys.stdout, lineterminator="\n")
 out.writerow(
     ["network", "seconds", "method", "rhs", "cpu_seconds", "min_cpu", "max_cpu"]
 )
-for net in ("aprox13", "aprox19", "aprox21", "iso7"):
-    for t in (0.01, 1.0):
-        for method in sys.argv[2:] or ("VODE", "staged"):
+for net in networks:
+    for t in times:
+        for method in methods or ("VODE", "staged"):
             args = [
                 "./main3d.llvm.ex",
                 "inputs_" + net,
                 "unit_test.nsteps=1",
                 "unit_test.tfirst=0",
-                "unit_test.density=1e7",
-                "unit_test.temperature=5e9",
+                "unit_test.density=1e6" if helium else "unit_test.density=1e7",
+                "unit_test.temperature=3e9" if helium else "unit_test.temperature=5e9",
                 f"unit_test.tmax={t}",
-                "integrator.call_eos_in_rhs=0",
+                f"integrator.call_eos_in_rhs={int(helium)}",
                 "integrator.burner_verbose=0",
                 "amrex.fpe_trap_zero=1",
                 "amrex.fpe_trap_invalid=1",
                 "amrex.fpe_trap_overflow=1",
             ]
             args += [
-                f"unit_test.X{i}={0.5 if s in ('C12', 'O16') else 0}"
+                f"unit_test.X{i}={composition.get(s, 0)}"
                 for i, s in enumerate(species(net), 1)
             ]
             if net == "iso7":

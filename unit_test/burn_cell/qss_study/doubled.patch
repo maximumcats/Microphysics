@@ -1,0 +1,335 @@
+--- a/integration/QSS/actual_integrator.H
++++ b/integration/QSS/actual_integrator.H
+@@ -127,6 +127,7 @@
+     }
+ }
+
++#ifndef NEW_NETWORK_IMPLEMENTATION
+ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+ bool valid_abundance (amrex::Real initial, amrex::Real x)
+ {
+@@ -399,6 +400,7 @@
+     return std::abs(drift) <= max_mass_error;
+ }
+
++#endif
+ #ifdef NEW_NETWORK_IMPLEMENTATION
+ // Match the initial state in RHS::rhs so energy conversion can depend
+ // on the starting thermodynamic state as well as composition.
+@@ -481,8 +483,290 @@
+         }
+     }
+     return true;
++}
++
++#ifdef NEW_NETWORK_IMPLEMENTATION
++// A pair touches at most six species. Store only its participating slots
++// until projecting the active directions, which can become dense.
++struct reaction_t {
++    amrex::Real nu[6];
++    int species_index[6], count = 0;
++    amrex::Real weight[6];
++    amrex::Real speed = 0;
++    AMREX_GPU_HOST_DEVICE AMREX_INLINE void add(int j, amrex::Real number, int exponent, amrex::Real rate,
++                                                amrex::Real y)
++    {
++        // Match rhs_term when a species occupies multiple slots.
++        for (int k = 0; k < count; ++k) {
++            if (species_index[k] == j) {
++                return;
++            }
++        }
++        nu[count] = number;
++        species_index[count] = j;
++        weight[count] = rate * amrex::max(amrex::Real(exponent), std::abs(number)) / amrex::max(y, 1.e-40_rt);
++        speed += number * weight[count];
++        ++count;
++    }
++    AMREX_GPU_HOST_DEVICE AMREX_INLINE amrex::Real project(const amrex::Real *x) const
++    {
++        amrex::Real sum = 0;
++        for (int i = 0; i < count; ++i) {
++            sum += weight[i] * x[species_index[i]];
++        }
++        return sum;
++    }
++};
++
++// Intermediate rates feed postprocessing but never need a direction of their own.
++template <int n>
++constexpr bool has_direction()
++{
++    constexpr auto r = RHS::rhs_data(n);
++    if constexpr (r.species_A > 0 && r.species_A <= NumSpec && r.number_A > 0) {
++        return RHS::is_rate_used<r.species_A, n>();
++    }
++    return false;
+ }
++
++constexpr int direction_count()
++{
++    int count = 0;
++    amrex::constexpr_for<1, Rates::NumRates + 1>([&](auto n) {
++        if constexpr (has_direction<n>()) {
++            ++count;
++        }
++    });
++    return count;
++}
++
++struct reaction_set_t {
++    static constexpr int capacity = amrex::max(1, direction_count());
++    reaction_t rx[capacity];
++    int count = 0;
++    amrex::Real rhs[NumSpec]{};
++
++    template <typename BurnT> AMREX_GPU_HOST_DEVICE AMREX_INLINE void evaluate(const BurnT &burn_state)
++    {
++        using namespace RHS;
++        rhs_state_t<amrex::Real> rhs_state;
++        fill_energy_state(burn_state, rhs_state);
++        constexpr int nr = num_intermediate_reactions();
++        amrex::Array1D<rate_t<amrex::Real>, 1, (nr > 0 ? nr : 1)> cache;
++        amrex::constexpr_for<1, Rates::NumRates + 1>([&](auto n) {
++            constexpr int k = locate_intermediate_rate_index(n);
++            if constexpr (k >= 1) {
++                construct_rate<n>(rhs_state, cache(k));
++            }
++        });
++        amrex::constexpr_for<1, Rates::NumRates + 1>([&](auto n) {
++            constexpr auto r = rhs_data(n);
++            if constexpr (has_direction<n>()) {
++                rate_t<amrex::Real> k{}, one{}, two{}, three{};
++                constexpr int i = locate_intermediate_rate_index(n);
++                if constexpr (i < 0) {
++                    construct_rate<n>(rhs_state, k);
++                } else {
++                    k = cache(i);
++                }
++                fill_additional_rates<n>(cache, one, two, three);
++                postprocess_rate<n>(rhs_state, k, one, two, three);
++                const auto flux = rhs_term<r.species_A, n, amrex::Real>(burn_state, k);
++                const auto f = -flux.first / r.number_A, b = flux.second / r.number_A;
++                if (f == 0 && b == 0) {
++                    return;
++                }
++                auto &g = rx[count++];
++                g.add(r.species_A - 1, -r.number_A, r.exponent_A, -f, rhs_state.y(r.species_A));
++                if constexpr (r.species_B > 0 && r.species_B <= NumSpec) {
++                    g.add(r.species_B - 1, -r.number_B, r.exponent_B, -f, rhs_state.y(r.species_B));
++                }
++                if constexpr (r.species_C > 0 && r.species_C <= NumSpec) {
++                    g.add(r.species_C - 1, -r.number_C, r.exponent_C, -f, rhs_state.y(r.species_C));
++                }
++                if constexpr (r.species_D > 0 && r.species_D <= NumSpec) {
++                    g.add(r.species_D - 1, r.number_D, r.exponent_D, b, rhs_state.y(r.species_D));
++                }
++                if constexpr (r.species_E > 0 && r.species_E <= NumSpec) {
++                    g.add(r.species_E - 1, r.number_E, r.exponent_E, b, rhs_state.y(r.species_E));
++                }
++                if constexpr (r.species_F > 0 && r.species_F <= NumSpec) {
++                    g.add(r.species_F - 1, r.number_F, r.exponent_F, b, rhs_state.y(r.species_F));
++                }
++                for (int l = 0; l < g.count; ++l) {
++                    int j = g.species_index[l];
++                    rhs[j] += g.nu[l] * (f - b);
++                }
++            }
++        });
++    }
+
++    template <typename BurnT>
++    AMREX_GPU_HOST_DEVICE AMREX_INLINE bool advance(const BurnT &start, BurnT &state, amrex::Real h,
++                                                    amrex::Real &change) const
++    {
++        amrex::Real x[NumSpec];
++        for (int j = 0; j < NumSpec; ++j) {
++            x[j] = rhs[j] * h;
++        }
++        // Keep only the modes with non-negligible relaxation over h.
++        amrex::Real vec[capacity][NumSpec];
++        int active[capacity];
++        int size = 0;
++        for (int i = 0; i < count; ++i) {
++            if (rx[i].speed * h < 0.05_rt) {
++                continue;
++            }
++            for (int j = 0; j < NumSpec; ++j) {
++                vec[i][j] = 0;
++            }
++            for (int j = 0; j < rx[i].count; ++j) {
++                vec[i][rx[i].species_index[j]] = rx[i].nu[j];
++            }
++            active[size++] = i;
++        }
++
++        // Process independent relaxation directions from fastest to slowest.
++        for (int rank = 0; rank < NumSpec && size > 0; ++rank) {
++            int pivot = -1;
++            amrex::Real rate = 0;
++            for (int i = 0; i < size; ++i) {
++                const int r = active[i];
++                const auto speed = rx[r].project(vec[r]);
++                if (speed > rate && speed > 1.e-10_rt * rx[r].speed) {
++                    pivot = i;
++                    rate = speed;
++                }
++            }
++            if (pivot < 0 || h * rate < 0.05_rt) {
++                break;
++            }
++            int r = active[pivot];
++            active[pivot] = active[--size];
++            const auto &g = rx[r];
++            const auto *u = vec[r];
++            const auto amp = g.project(x) / rate;
++            auto combined = rate;
++            // Remove the selected fast component from all remaining directions.
++            // Later steps can then move shared species without undoing this relaxation.
++            for (int i = 0; i < size; ++i) {
++                const int other = active[i];
++                auto *v = vec[other];
++                const auto share = g.project(v) / rate;
++                if (share == 0) {
++                    continue;
++                }
++                combined += amrex::max(0.0_rt, share * rx[other].project(u));
++                for (int j = 0; j < NumSpec; ++j) {
++                    v[j] -= share * u[j];
++                }
++            }
++            // Apply Guidry damping only to the increment along this direction.
++            const auto z = combined * h;
++            const auto factor = 1 / (1 + alpha(1 / z) * z);
++            for (int j = 0; j < NumSpec; ++j) {
++                x[j] -= amp * (1 - factor) * u[j];
++            }
++        }
++        change = 0;
++        amrex::Real mass = -1;
++        for (int j = 0; j < NumSpec; ++j) {
++            const auto dx = aion[j] * x[j];
++            change += std::abs(dx);
++            if (std::abs(dx) > 0.1_rt * (start.xn[j] + 1.e-4_rt)) {
++                return false;
++            }
++            state.xn[j] = start.xn[j] + dx;
++            if (!(state.xn[j] >= -1.e-10_rt)) {
++                return false;
++            }
++            mass += state.xn[j];
++        }
++        return std::abs(mass) < 1.e-7_rt;
++    }
++};
++
++template <typename BurnT>
++AMREX_GPU_HOST_DEVICE AMREX_INLINE bool qss_step(BurnT &state, const BurnT &start, amrex::Real t,
++                                                 amrex::Real &dt, int &calls)
++{
++    reaction_set_t m;
++    m.evaluate(start);
++    ++calls;
++#ifdef CHECK_PROGRESS_RHS
++    {
++        auto actual = evaluate_rhs(state, calls);
++        for (int j = 0; j < NumSpec; ++j) {
++            auto mismatch = std::abs(aion[j] * m.rhs[j] - (actual.gain(j + 1) - actual.loss(j + 1)));
++            if (mismatch > 1.e-12_rt * (actual.gain(j + 1) + actual.loss(j + 1) + 1.e-30_rt)) {
++                std::cout << "mismatch " << t << " " << j << " " << mismatch << std::endl;
++                return false;
++            }
++        }
++    }
++#endif
++    amrex::Real fastest = 0;
++    for (int i = 0; i < m.count; ++i) {
++        fastest = amrex::max(fastest, m.rx[i].speed);
++    }
++    const amrex::Real limit = 0.006_rt;
++    for (int i = 0; i < integrator_rp::num_timestep_iters; ++i) {
++        amrex::Real change;
++        auto trial = [&](const reaction_set_t& rates, const BurnT& old, amrex::Real h) {
++            state = old;
++            if (!rates.advance(old, state, h, change) || change > limit) {
++                return false;
++            }
++            normalize_abundances_burn(state);
++            return update_energy(old, state, h, qss_step_type::direct, 1);
++        };
++
++        const bool stiff = fastest * dt >= 0.05_rt;
++        if (!integrator_rp::call_eos_in_rhs) {
++            if (trial(m, start, dt)) { return true; }
++        } else if (!stiff) {
++            if (trial(m, start, 0.5_rt * dt)) {
++                reaction_set_t midpoint;
++                midpoint.evaluate(state);
++                ++calls;
++                if (trial(midpoint, start, dt) && std::abs(state.T - start.T) <= 0.002_rt * start.T) {
++                    return true;
++                }
++            }
++        } else if (trial(m, start, dt)) {
++            if (change > 1.e-4_rt) { return true; }
++
++            // Estimate the leading error of the first-order QSS step using
++            // two half steps. The first reuses the starting rates.
++            const auto full = state;
++            if (trial(m, start, 0.5_rt * dt)) {
++                const auto half = state;
++                reaction_set_t midpoint;
++                midpoint.evaluate(half);
++                ++calls;
++                if (trial(midpoint, half, 0.5_rt * dt)) {
++                    bool valid = true;
++                    for (int j = 0; j < NumSpec; ++j) {
++                        state.xn[j] += state.xn[j] - full.xn[j];
++                        valid = valid && state.xn[j] >= -1.e-10_rt;
++                    }
++                    if (!valid) {
++                        state = full;
++                        return true;
++                    }
++                    normalize_abundances_burn(state);
++                    if (update_energy(start, state, dt, qss_step_type::direct, 1)) { return true; }
++                }
++            }
++        }
++        dt *= 0.5_rt;
++        if (t + dt <= t) {
++            return false;
++        }
++    }
++    return false;
++}
++#else
+ template <typename BurnT>
+ AMREX_GPU_HOST_DEVICE AMREX_INLINE
+ bool sample_interval (BurnT& state, const qss_rates_t& initial, amrex::Real h,
+@@ -600,6 +884,7 @@
+     return false;
+ }
+
++#endif
+ template <typename BurnT>
+ AMREX_GPU_HOST_DEVICE AMREX_INLINE
+ void actual_integrator (BurnT& state, amrex::Real dt, const bool is_retry=false)
+@@ -658,12 +943,16 @@
+
+         BurnT state_0 = state;
+
++#ifdef NEW_NETWORK_IMPLEMENTATION
++        if (!qss_step(state, state_0, t, dt_sub, calls)) {
++#else
+         // Reuse the initial RHS on the first step. Keep work
+         // counters independent of the transient predictor states.
+         if (num_timesteps > 0) {
+             rates = evaluate_rhs(state_0, calls);
+         }
+         if (!qss_step(state, state_0, rates, t, dt, dt_sub, calls)) {
++#endif
+             state = state_0;
+             state.success = false;
+             state.error_code = IERR_CORRECTOR_CONVERGENCE;
+--- end of experiment ---
