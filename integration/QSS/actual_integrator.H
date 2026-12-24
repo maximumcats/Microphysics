@@ -262,6 +262,11 @@ constexpr int qss_direction_count()
 struct qss_reaction_set_t {
     static constexpr int capacity = amrex::max(1, qss_direction_count());
     qss_reaction_t rx[capacity];
+
+    // All trials in a burn share the same projection workspace.
+    amrex::Real vec[capacity][NumSpec];
+    int active[capacity];
+
     int count = 0;
     amrex::Real rhs[NumSpec];
     amrex::Real fastest;
@@ -337,14 +342,12 @@ struct qss_reaction_set_t {
     // independently would let later captures undo earlier changes to
     // shared species. Project those components out as we proceed.
     AMREX_GPU_HOST_DEVICE AMREX_INLINE
-    void damp (amrex::Real h, amrex::Real* x) const
+    void damp (amrex::Real h, amrex::Real* x)
     {
         for (int j = 0; j < NumSpec; ++j) {
             x[j] = rhs[j] * h;
         }
         // Keep only the modes with non-negligible relaxation over h.
-        amrex::Real vec[capacity][NumSpec];
-        int active[capacity];
         int size = 0;
         for (int i = 0; i < count; ++i) {
             if (rx[i].speed * h < qss_relaxation_threshold) {
@@ -408,7 +411,7 @@ struct qss_reaction_set_t {
 
     template <typename BurnT>
     AMREX_GPU_HOST_DEVICE AMREX_INLINE
-    bool advance (const BurnT& start, BurnT& state, amrex::Real h, amrex::Real& change) const
+    bool advance (const BurnT& start, BurnT& state, amrex::Real h, amrex::Real& change)
     {
         amrex::Real x[NumSpec];
         damp(h, x);
@@ -433,7 +436,7 @@ struct qss_reaction_set_t {
 // Each trial starts from a saved state, including after a rejected step.
 template <typename BurnT>
 AMREX_GPU_HOST_DEVICE AMREX_INLINE
-bool qss_trial (const qss_reaction_set_t& rates, const BurnT& start, BurnT& state,
+bool qss_trial (qss_reaction_set_t& rates, const BurnT& start, BurnT& state,
                 amrex::Real dt, amrex::Real& change)
 {
     state = start;
