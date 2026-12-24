@@ -43,13 +43,34 @@ charge checks do not guarantee accuracy over a whole burn.
 The predictor-corrector discrepancy is a running maximum. Rejecting a
 sample immediately when it crosses tolerance saved 14.9% of feedback RHS
 calls across these 44 runs (5,193,316 to 4,417,748 versus commit 52a8c167).
-Reported endpoints and outer-step counts were unchanged. Median cost was
-35,180.5 calls. The iso7 cool case took 2,205 outer steps, 276,505 attempted
+Reported endpoints and outer-step counts were unchanged.
+
+A rejected extrapolation may be retried at a shorter outer interval with
+exactly the same forward samples. Within one outer step, advance.H saves
+the sampled compositions, increments and final sampled state. Reuse requires
+a projected retry with the same stride and subdivision count. This fixes
+all sampling times since the starting state, time and turnover are unchanged.
+The projections, filter and acceptance tests are recomputed for the new
+endpoint. The cache is local to this CPU experiment and increases stack use.
+
+Against 1cec848d, reuse cut another 558,576 RHS calls (12.6%), bringing the
+total to 3,859,172 and the median to 29,348.5. All reported abundances,
+temperatures, energies, outer-step counts and projection counts matched.
+The feedback columns direct, ordinary and wide count inner updates in
+accepted direct, projected and wide projected trajectories respectively.
+Their sum is 1,600,202 out of 1,922,560 attempted updates. The reused column
+counts 279,288 additional updates avoided on retries, including retries
+that subsequently failed. These are work counts, not timings.
+
+The iso7 cool case took 2,205 outer steps, 276,505 attempted
 inner updates and 555,216 calls, down from 965,047.
 
 In a separate trial, reducing wide_stride from 32 to 8 in advance.H caused
 both aprox19 and aprox21 to hit the 3000-step cap on the one-second relax
-test. Keep the longer sampling window for now.
+test. A different trial shortened ordinary samples to cap subdivisions at
+16 while retaining the inner step size for projected samples. The iso7
+cool case hit the step cap and total calls rose to 4,715,761 before caching.
+Neither change is enabled.
 
 Count retries and sampling when evaluating cost. These checks establish
 endpoint behavior only. The regression limits in check_matrix.py are

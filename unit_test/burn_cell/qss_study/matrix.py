@@ -34,6 +34,11 @@ def species(network):
             and not line.lstrip().startswith(("#", "__"))]
 
 
+def sampling(out):
+    direct, ordinary, wide, reused = map(int, re.search(r"^sampling (.+)", out, re.M)[1].split())
+    return dict(direct=direct, ordinary=ordinary, wide=wide, reused=reused)
+
+
 def run(work, network, method, case, analytic=False):
     names = species(network)
     deck = "inputs_" + network
@@ -71,6 +76,8 @@ def run(work, network, method, case, analytic=False):
         end, steps, calls, attempts, micro, drift, projected, low, high = map(float, stats[1].split())
         row.update(reached=end, steps=int(steps), calls=int(calls), projected=int(projected),
                    micro=int(micro), drift=drift, h_min=low, h_max=high)
+        if method == "feedback":
+            row.update(sampling(out))
     if result.returncode:
         return dict(row, status="limit" if row.get("steps", 0) >= 3000 else "failed")
 
@@ -95,7 +102,8 @@ def run(work, network, method, case, analytic=False):
 def compare(ref, trial):
     """Score a completed trial over all species including light particles."""
     report = {k: trial.get(k) for k in ("network", "case", "method", "status", "reached",
-                                       "steps", "micro", "calls", "projected", "drift")}
+                                       "steps", "micro", "calls", "projected", "drift",
+                                       "direct", "ordinary", "wide", "reused")}
     report.update(reference=ref["status"], jacobian=ref.get("jacobian"),
                   ref_calls=ref.get("calls"), tv=None, dNi=None, dYe=None, dT=None, dE=None)
     if ref["status"] != "ok" or trial["status"] != "ok":

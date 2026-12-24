@@ -39,6 +39,7 @@ def instrument(directory):
     amrex::Real budget{}, peak_drift{}, min_spacing = dt, max_spacing = 0;
     bool feedback = false;
     int subdivisions = 1;
+    int direct_steps = 0, ordinary_steps = 0, wide_steps = 0, reused_steps = 0;
     int attempts = 0, micro_steps = 0, projected = 0;
     constexpr amrex::Real change_limit = 0.20, cutoff = 1.e-11;
     constexpr amrex::Real pc_limit = 0.15, direct_limit = 0.03;
@@ -55,6 +56,8 @@ def instrument(directory):
     pos = source.index("    // Subtract off the initial energy")
     source = source[:pos] + '''
     state.n_rhs = study_calls;
+    std::cout << "sampling " << direct_steps << " " << ordinary_steps << " "
+              << wide_steps << " " << reused_steps << std::endl;
     std::cout << "stats " << t << " " << num_timesteps << " " << study_calls
               << " " << attempts << " " << micro_steps << " " << peak_drift
               << " " << projected << " " << (projected ? min_spacing : 0)

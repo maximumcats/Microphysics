@@ -24,6 +24,10 @@ def check(directory):
                 not math.isclose(sum(x.values()), 1., abs_tol=1.e-6) or
                 not math.isfinite(r["energy"]) or not 0 < r["T"] < math.inf):
             raise ValueError((key, "invalid endpoint"))
+        if m == "feedback":
+            counts = [r[name] for name in ("direct", "ordinary", "wide")]
+            if min(*counts, r["reused"]) < 0 or sum(counts) > r["micro"]:
+                raise ValueError((key, "invalid sampling counts"))
         if m != "VODE":
             if CASES[c] and not math.isclose(r["reached"], CASES[c][2]):
                 raise ValueError((key, "short burn"))

@@ -39,6 +39,11 @@ auto charge_defect = [](const BurnT& before, const BurnT& after,
     }
     return std::abs(defect);
 };
+// A shorter extrapolation can reuse the same forward trajectory. The
+// starting state and time are fixed throughout this outer retry loop.
+Vector increments[stages], samples[stages];
+auto sampled_state = state_0;
+int cached_stride = 0, cached_split = 0;
 for (; timestep_iter < integrator_rp::num_timestep_iters; ++timestep_iter) {
     ++attempts;
     state = state_0;
@@ -51,14 +56,21 @@ for (; timestep_iter < integrator_rp::num_timestep_iters; ++timestep_iter) {
     const Real ratio = dt_sub / h;
     bool ok = true;
     Real err = 0;
-    Vector increments[stages], projections[stages];
+    Vector projections[stages];
     // Pairing halves the QSS step without shortening the interval
     // sampled by the explicit filter. Both halves use the stock stages.
     const int split = std::max(parts, stride);
     const Real step = h / split;
     const Real tolerance = (project ? pc_limit : direct_limit) * (feedback ? 0.05_rt : 1._rt);
     const Real error_floor = feedback ? 1.e-5_rt : 1.e-30_rt;
-    for (int i = 0; i < count && ok; ++i) {
+    const bool reuse = feedback && project && stride == cached_stride && split == cached_split;
+    if (reuse) {
+        state = sampled_state;
+        reused_steps += count * split;
+    } else {
+        cached_stride = 0;
+    }
+    for (int i = 0; i < count && ok && !reuse; ++i) {
         const auto start = state;
         for (int part = 0; part < split && ok; ++part) {
             ++micro_steps;
@@ -109,7 +121,7 @@ for (; timestep_iter < integrator_rp::num_timestep_iters; ++timestep_iter) {
         if (ok) {
             for (int j = 0; j < NumSpec; ++j) {
                 increments[i][j] = state.xn[j] - start.xn[j];
-                projections[i][j] = state.xn[j] + (ratio - i - 1) * increments[i][j];
+                samples[i][j] = state.xn[j];
             }
         }
     }
@@ -139,6 +151,16 @@ for (; timestep_iter < integrator_rp::num_timestep_iters; ++timestep_iter) {
         }
     }
     if (project) {
+        if (!reuse && feedback) {
+            sampled_state = state;
+            cached_stride = stride;
+            cached_split = split;
+        }
+        for (int i = 0; i < stages; ++i) {
+            for (int j = 0; j < NumSpec; ++j) {
+                projections[i][j] = samples[i][j] + (ratio - i - 1) * increments[i][j];
+            }
+        }
         // Extrapolate each recorded forward increment to the same endpoint.
         // Filter curvature in the recorded trajectory, using the newest
         // projected value as anchor. No RHS at the unknown endpoint.
@@ -221,8 +243,11 @@ for (; timestep_iter < integrator_rp::num_timestep_iters; ++timestep_iter) {
     }
     if (project) {
         ++projected;
+        (stride == 1 ? ordinary_steps : wide_steps) += count * split;
         min_spacing = std::min(min_spacing, h);
         max_spacing = std::max(max_spacing, h);
+    } else {
+        direct_steps += count * split;
     }
     break;
 }
