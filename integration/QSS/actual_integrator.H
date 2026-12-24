@@ -490,7 +490,7 @@ struct qss_history_t {
 
 template <typename BurnT>
 AMREX_GPU_HOST_DEVICE AMREX_INLINE
-bool qss_attempt (const qss_reaction_set_t& rates, const qss_history_t& history,
+bool qss_attempt (qss_reaction_set_t& rates, const qss_history_t& history,
                   const BurnT& start, BurnT& state, amrex::Real dt, int& calls)
 {
     amrex::Real change;
@@ -503,6 +503,7 @@ bool qss_attempt (const qss_reaction_set_t& rates, const qss_history_t& history,
             return false;
         }
         if (!integrator_rp::call_eos_in_rhs || !history.needs_correction(start, state, dt, change)) {
+            rates.count = 0;
             return true;
         }
     }
@@ -513,17 +514,29 @@ bool qss_attempt (const qss_reaction_set_t& rates, const qss_history_t& history,
     if (!qss_trial(rates, start, state, half_dt, change)) {
         return false;
     }
-    qss_reaction_set_t middle;
-    middle.evaluate(state);
+    // Reuse one rate set throughout the burn. After a midpoint trial
+    // only checked endpoint rates can be carried into the next step.
+    rates.evaluate(state);
     ++calls;
     if (midpoint) {
-        return qss_trial(middle, start, state, dt, change);
+        if (qss_trial(rates, start, state, dt, change)) {
+            // A fast reaction may have turned on after the midpoint.
+            rates.evaluate(state);
+            ++calls;
+            if (rates.fastest * dt <= 1.0_rt) {
+                return true;
+            }
+        }
+        rates.count = 0;
+        return false;
     }
 
     // Cancel the leading error of the full step with two half steps.
     // Keep the valid full step if extrapolation violates positivity.
     const auto half = state;
-    if (!qss_trial(middle, half, state, half_dt, change)) {
+    const bool valid = qss_trial(rates, half, state, half_dt, change);
+    rates.count = 0;
+    if (!valid) {
         return false;
     }
     for (int j = 0; j < NumSpec; ++j) {
@@ -542,30 +555,15 @@ AMREX_GPU_HOST_DEVICE AMREX_INLINE
 bool qss_step (BurnT& state, const BurnT& start, const qss_history_t& history,
                qss_reaction_set_t& rates, amrex::Real t, amrex::Real& dt, int& calls)
 {
-    // Rejected trials can reuse the starting rates, but the active
-    // directions must be selected again for the shorter interval.
-    // An empty set means the previous step left no endpoint rates.
-    if (rates.count == 0) {
-        rates.evaluate(start);
-        ++calls;
-    }
     for (int i = 0; i < integrator_rp::num_timestep_iters; ++i) {
-        if (qss_attempt(rates, history, start, state, dt, calls)) {
-            if (!integrator_rp::call_eos_in_rhs || rates.fastest * dt >= qss_relaxation_threshold) {
-                rates.count = 0;
-                return true;
-            }
-
-            // A midpoint can miss a fast reaction that turns on late
-            // in the step. Reuse the endpoint rates on the next step.
-            rates.evaluate(state);
-            ++calls;
-            if (rates.fastest * dt <= 1.0_rt) {
-                return true;
-            }
-            // The rejected endpoint overwrote the starting rates.
+        // Early rejections preserve the starting rates. A failed
+        // correction clears the set because it overwrote those rates.
+        if (rates.count == 0) {
             rates.evaluate(start);
             ++calls;
+        }
+        if (qss_attempt(rates, history, start, state, dt, calls)) {
+            return true;
         }
         dt *= integrator_rp::dt_cut_factor;
         if (t + dt <= t) {
