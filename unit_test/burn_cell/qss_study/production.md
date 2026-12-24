@@ -144,7 +144,7 @@ a substantial speed advantage on both hotter grids.
 
 ## Refresh the draft PR table
 
-The current pr_results.csv is for b65edd3a. Run the following from the
+The current pr_results.csv is for 31f67ac1. Run the following from the
 qss_study directory of the research/qss-mott checkout. Python 3.9+ is
 required. To render the stored results without building, run
 `python3 pr_summary.py pr_results.csv`.
@@ -207,7 +207,7 @@ variants. The tests establish why the multi-sample calculation and
 wide window remain useful pending a future partial-equilibrium method.
 
 For the accepted change, simplified_networks.csv contains all 145 runs.
-The first 100 rows also appear in pr_results.csv for pr_summary.py.
+The first 100 rows were used for the previous PR summary.
 The 44 matrix cases used 2,097,487 RHS evaluations versus 4,812,720
 before. The 44 short cases increased from 7,147 to 8,762 and the
 12 repeated trajectories stayed at 12,130. Peak matrix half L1 dropped
@@ -236,3 +236,58 @@ speed. Mean half L1 on default was 0.000494 with peak error at cell 2550.
 | 1,728 | 3 GK | 10⁻⁷ s | 83.7 | 74.7 | 0.008% | 0.011% |
 | 512 | 4.25 GK | 10⁻⁶ s | 1,053 | 1,121 | 0.87% | 1.45% |
 | 4,096 | 5 GK | 10⁻⁵ s | 28,257 | 30,701 | 1.02% | 6.50% |
+
+## Predictor and conservation experiments
+
+First, the rate structure, step selection and sample loop were changed
+without altering the damping formula. All 145 recorded rows matched
+b65edd3a, including the evaluation counts. Next the predictor damping
+was applied to its increment before normalization, eliminating a species
+loop and an intermediate EOS inversion.
+
+There are two distinct questions about electron fraction. The benchmark
+reports the signed endpoint difference from VODE in its CSV and the
+maximum absolute difference in its table. For normalized compositions,
+
+    |ΔYe| ≤ (max Z/A − min Z/A) × half L1.
+
+This follows by separating the positive and negative mass fraction
+differences. Each group has total absolute mass equal to half L1.
+A transfer between two alpha nuclei leaves Ye unchanged. A transfer
+from hydrogen to helium changes Ye by half the mass transferred.
+For aprox13 and iso7, all Z/A are 1/2, so residual values reflect
+numerical precision, including rounding of printed abundances.
+
+The runtime tests have no VODE reference. We varied each check separately
+on the hydrogen-rich aprox21 input deck.
+
+| Predictor | Weighted mass check | Charge source check | Half L1 | Absolute Ye error |
+|---|---|---|---:|---:|
+| b65edd3a | yes | yes | 0.000104 | 0.0000544 |
+| b65edd3a | no | yes | 0.042546 | 0.022562 |
+| Damped before normalization | yes | yes | 0.000103 | 0.0000530 |
+| Damped before normalization | yes | no | 0.000223 | 0.0001163 |
+
+The mass check limits raw drift before renormalization, weighted by
+the squared variance of Z/A. The source check compares the actual Ye
+change with the starting charge derivative times the interval. That
+derivative can vary during the burn, so this is only a local estimate.
+
+At 31f67ac1 the weighted mass check remains and the separate charge
+source test is removed. Compare predictor_networks.csv to
+predictor_with_charge_check.csv. Nine rows changed across aprox21,
+subch_simple and he-burn-19am. Across the original 100 cases with Ye
+data, maximum absolute Ye error increased from 0.000988 to 0.00120.
+Maximum half L1 remained 0.02852. All 145 cases completed in each run.
+The 100 s aprox13 CI case gave X(Ni56) = 0.85034 and half L1 = 0.000545
+in LLVM. Both LLVM and GNU passed all four CI configurations.
+
+The following serial grid comparisons use the earlier inputs. Work is
+the mean RHS count per cell printed by test_react. Concurrent build
+activity made wall times unreliable in this session.
+
+| Cells | Max T | Duration | Previous RHS/cell | Current RHS/cell | Previous max half L1 | Current max half L1 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1,728 | 3 GK | 10⁻⁷ s | 7 | 7 | 0.011% | 0.011% |
+| 512 | 4.25 GK | 10⁻⁶ s | 403 | 396 | 1.45% | 1.08% |
+| 4,096 | 5 GK | 10⁻⁵ s | 1,480 | 1,480 | 6.50% | 6.45% |
