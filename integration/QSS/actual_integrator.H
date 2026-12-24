@@ -14,12 +14,6 @@
 #include <extern_parameters.H>
 #include <integrator_data.H>
 
-// Rates at one composition and temperature. Species rates are dX/dt.
-struct qss_rates_t {
-    amrex::Array1D<amrex::Real, 1, NumSpec> gain, loss;
-    amrex::Real dedt;
-};
-
 template <typename BurnT>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void initialize_state (BurnT& state)
@@ -43,6 +37,13 @@ void initialize_state (BurnT& state)
     }
 }
 
+#ifndef NEW_NETWORK_IMPLEMENTATION
+// Rates at one composition and temperature. Species rates are dX/dt.
+struct qss_rates_t {
+    amrex::Array1D<amrex::Real, 1, NumSpec> gain, loss;
+    amrex::Real dedt;
+};
+
 template <typename BurnT>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 qss_rates_t evaluate_rhs (BurnT& state, int& calls)
@@ -50,24 +51,6 @@ qss_rates_t evaluate_rhs (BurnT& state, int& calls)
     // Include rejected trials in the reported cost.
     ++calls;
     qss_rates_t rates;
-#ifdef NEW_NETWORK_IMPLEMENTATION
-    // Call the RHS with a special array that will record both the positive and negative
-    // contributions to each integration quantity.
-
-    constexpr int int_neqs = integrator_neqs<BurnT>();
-
-    amrex::Array1D<amrex::Real, 1, 2 * int_neqs> ydot;
-    RHS::rhs(state, ydot);
-
-    // Now unpack the positive and negative contributions.
-
-    for (int n = 1; n <= NumSpec; ++n) {
-        rates.gain(n) = ydot(2 * n - 1) * aion[n-1];
-        rates.loss(n) = ydot(2 * n) * aion[n-1];
-    }
-
-    rates.dedt = ydot(2 * net_ienuc - 1) - ydot(2 * net_ienuc);
-#else
     // A net rate admits a minimal nonnegative split. It preserves the
     // instantaneous derivative but loses simultaneous production and loss.
     amrex::Array1D<amrex::Real, 1, neqs> ydot{};
@@ -78,9 +61,9 @@ qss_rates_t evaluate_rhs (BurnT& state, int& calls)
         rates.loss(n) = amrex::max(-dxdt, 0.0_rt);
     }
     rates.dedt = ydot(net_ienuc);
-#endif
     return rates;
 }
+#endif
 
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 amrex::Real alpha (const amrex::Real& r)
@@ -1004,12 +987,24 @@ void actual_integrator (BurnT& state, amrex::Real dt, const bool is_retry=false)
     // Estimate the initial step from resolved species timescales.
 
     int calls = 0;
+#ifdef NEW_NETWORK_IMPLEMENTATION
+    // The first trial uses the same fluxes as the initial timescale estimate.
+    qss_reaction_set_t reactions;
+    reactions.evaluate(state);
+    ++calls;
+#else
     auto rates = evaluate_rhs(state, calls);
+#endif
     amrex::Real dt_sub = dt;
 
     for (int n = 1; n <= NumSpec; ++n) {
         if (xn_in[n-1] >= integrator_rp::atol_spec) {
-            dt_sub = amrex::min(dt_sub, xn_in[n - 1] / amrex::max(std::abs(rates.gain(n) - rates.loss(n)), 1.e-50_rt));
+#ifdef NEW_NETWORK_IMPLEMENTATION
+            const auto dxdt = aion[n-1] * reactions.rhs[n-1];
+#else
+            const auto dxdt = rates.gain(n) - rates.loss(n);
+#endif
+            dt_sub = amrex::min(dt_sub, xn_in[n-1] / amrex::max(std::abs(dxdt), 1.e-50_rt));
         }
     }
 
@@ -1025,7 +1020,6 @@ void actual_integrator (BurnT& state, amrex::Real dt, const bool is_retry=false)
     int num_timesteps = 0;
 #ifdef NEW_NETWORK_IMPLEMENTATION
     qss_history_t history;
-    qss_reaction_set_t reactions;
 #endif
 
     while (t < (1.0_rt - timestep_safety_factor) * dt && num_timesteps < integrator_rp::ode_max_steps)
