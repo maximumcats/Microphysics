@@ -96,6 +96,21 @@ Presently, allowed integrators are:
   ``integrator.ode_max_steps`` refer to accepted outer steps. The RHS
   count includes sampling and rejected attempts.
 
+  For networks with split rates, this experimental version of QSS can
+  treat one reversible capture :math:`A + m B \rightleftharpoons D`
+  in partial equilibrium, with :math:`m = 1` or 2. The pair must
+  account for at least 90% of mass turnover, have forward and reverse
+  fluxes within 0.1% of each other, and relax at least ten times
+  within the proposed step. QSS removes the pair from the sampled
+  rates and restores balance after prediction, correction and
+  extrapolation. It uses a quadratic formula for one captured particle
+  and a single linear approximation for two. The sampling interval
+  can grow by at most a factor of four due to this removal.
+
+  When several captures share the alpha abundance and none dominates,
+  QSS advances all of them normally. The RHS count excludes the extra
+  evaluation of individual capture rates.
+
   QSS can be inexpensive for short burns. Long burns near equilibrium
   can still require many rate evaluations. Check the composition,
   electron fraction and energy release against a converged reference

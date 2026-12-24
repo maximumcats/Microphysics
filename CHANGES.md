@@ -10,6 +10,7 @@
 
   * integrators
 
+    * QSS: experiment with partial equilibrium for one dominant capture (633c2e40)
     * QSS: use adaptive explicit sampling and extrapolation with split or net reaction rates (#2167)
     * Rosenbrock: small optimizations (#2084)
     * Rosenbrock: specalize stage loops at compile time (#2121)
