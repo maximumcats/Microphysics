@@ -15,7 +15,7 @@ out.writerow(
 )
 for net in ("aprox13", "aprox19", "aprox21", "iso7"):
     for t in (0.01, 1.0):
-        for method in ("VODE", "staged"):
+        for method in sys.argv[2:] or ("VODE", "staged"):
             args = [
                 "./main3d.llvm.ex",
                 "inputs_" + net,
