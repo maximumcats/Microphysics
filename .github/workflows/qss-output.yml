@@ -1,0 +1,34 @@
+name: QSS output
+on:
+  push:
+    branches: [research/qss-ci-output]
+permissions:
+  contents: read
+jobs:
+  benchmarks:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        network: [aprox13, subch_simple]
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          git clone --branch development --depth 1 https://github.com/AMReX-Codes/amrex.git external/amrex
+          export AMREX_HOME="$GITHUB_WORKSPACE/external/amrex"
+          cd unit_test/burn_cell
+          make NETWORK_DIR=${{ matrix.network }} INTEGRATOR_DIR=QSS -j4 > build.log
+          capture() {
+            local label=$1
+            shift
+            ./main3d.gnu.ex "$@" amrex.fpe_trap_{invalid,zero,overflow}=1 > test.out
+            ./main3d.gnu.ex "$@" amrex.fpe_trap_{invalid,zero,overflow}=1 > repeat.out
+            diff -I "^Initializing AMReX" -I "^AMReX" test.out repeat.out
+            echo "QSSDATA $label $(base64 -w0 test.out)"
+          }
+          if [ "${{ matrix.network }}" = aprox13 ]; then
+            capture aprox13 inputs_aprox13
+            capture aprox13_mott inputs_aprox13_mott integrator.ode_max_steps=3000
+            capture aprox13_short inputs_aprox13 unit_test.nsteps=1 unit_test.tmax=1.e-6 integrator.ode_max_steps=1
+          else
+            capture subch_simple inputs_subch_simple unit_test.nsteps=1
+          fi
