@@ -143,7 +143,7 @@ jobs:
       - name: Run burn_cell (QSS, aprox13, single step)
         run: |
           cd unit_test/burn_cell
-          ./main3d.gnu.ex inputs_aprox13 unit_test.nsteps=1 unit_test.tmax=1.e-6 integrator.ode_max_steps=1 amrex.fpe_trap_{invalid,zero,overflow}=1
+          ./main3d.gnu.ex inputs_aprox13 unit_test.nsteps=1 unit_test.tmax=1.e-6 integrator.ode_max_steps=1 integrator.dt_init_fraction=1 amrex.fpe_trap_{invalid,zero,overflow}=1
 
       - name: Run burn_cell (QSS, aprox13, Mott)
         run: |
