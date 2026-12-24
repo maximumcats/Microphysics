@@ -37,6 +37,34 @@ and do not measure application throughput. The mixed and hot cases needed
 145 to 410 QSS calls and generally ran slower than deck VODE. Only the
 20 base cases include deck VODE and ordinary startup timings.
 
+## Successive burns on evolving compositions
+
+Run `python3 repeated.py` to check repeated.jsonl, or pass the matrix build
+directory to run the experiment again. Each of the four networks evolves
+the carbon/oxygen, helium and oxygen cases to 100 times the short duration
+using 100 successive calls. burn_cell uses logarithmically spaced output
+times from 1% of the total duration to the endpoint. Density stays fixed.
+There is no hydrodynamic evolution between calls.
+
+| Method | Total reported RHS calls | Summed burner time (ms) | Max relative energy error |
+| --- | ---: | ---: | ---: |
+| Quick QSS | 12,130 | 24.4 | 0.293% |
+| Ordinary startup QSS | 43,200 | 64.3 | 0.262% |
+| Deck VODE | 27,356 | 36.1 | 20.8% |
+
+The reference uses tighter VODE settings with the same 100 calls. The
+largest difference between this reference and a single tight VODE call
+was 0.413% in energy. Quick QSS differed from the single-call reference by
+at most 0.494%. The deck VODE outliers were the aprox19 and aprox21 oxygen
+cases. These relative errors measure small energy increments. Solver RHS
+accounting conventions can differ, especially for Jacobian construction.
+
+Quick QSS finished 922 of 1,200 calls with one explicit pair. Its observed
+summed time was lower than deck VODE on nine trajectories. Deck VODE was
+faster for helium on iso7, aprox13 and aprox19. Timing caveats above apply.
+Absolute timings and speed rankings need confirmation in an application
+with diagnostic output disabled.
+
 ## Cross-network feedback controller
 
 Run `python3 check_matrix.py` here to check the saved endpoints and regenerate

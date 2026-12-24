@@ -40,10 +40,10 @@ def sampling(out):
 
 
 def run(work, network, method, case, analytic=False, quick=True, timed=False, reference=True,
-        cases=CASES):
+        cases=CASES, steps=1):
     names = species(network)
     deck = "inputs_" + network
-    args = ["./main3d.llvm.ex", deck, "unit_test.nsteps=1", "unit_test.tfirst=0",
+    args = ["./main3d.llvm.ex", deck, f"unit_test.nsteps={steps}", "unit_test.tfirst=0",
             "integrator.burner_verbose=1", "integrator.call_eos_in_rhs=1",
             "amrex.signal_handling=0", "integrator.ode_max_steps=3000"]
     if cases[case]:
@@ -74,9 +74,22 @@ def run(work, network, method, case, analytic=False, quick=True, timed=False, re
     label = method + ("-analytic" if analytic else "")
     (work / network / f"{case}-{label}.log").write_text(out + result.stderr)
     stats = re.search(r"^stats (.+)", out, re.M)
-    if stats:
-        end, steps, calls, attempts, micro, drift, projected, low, high = map(float, stats[1].split())
-        row.update(reached=end, steps=int(steps), calls=int(calls), projected=int(projected),
+    if steps > 1:
+        if result.returncode:
+            raise RuntimeError(f"Repeated burn failed for {row}")
+        series = (directory / "state_over_time.txt").read_text().splitlines()[2:]
+        if len(series) != steps or not math.isclose(float(series[-1].split()[0]), cases[case][2]):
+            raise ValueError(f"Incomplete trajectory for {row}")
+        if method == "feedback":
+            records = re.findall(r"^stats (.+)", out, re.M)
+            if len(records) != steps:
+                raise ValueError(f"Missing step diagnostics for {row}")
+            calls = [int(record.split()[2]) for record in records]
+            row.update(reached=sum(float(record.split()[0]) for record in records),
+                       calls=sum(calls), two_call=calls.count(2))
+    elif stats:
+        end, outer_steps, calls, attempts, micro, drift, projected, low, high = map(float, stats[1].split())
+        row.update(reached=end, steps=int(outer_steps), calls=int(calls), projected=int(projected),
                    micro=int(micro), drift=drift, h_min=low, h_max=high)
         if method == "feedback":
             row.update(sampling(out))
@@ -88,14 +101,22 @@ def run(work, network, method, case, analytic=False, quick=True, timed=False, re
         return float(re.search("^ *" + re.escape(label) + r" +(\S+)", out, re.M)[1])
 
     if timed:
-        row["ns"] = int(read("burn_ns"))
+        times = re.findall(r"^burn_ns (\d+)", out, re.M)
+        if len(times) != steps:
+            raise ValueError(f"Missing timer output for {row}")
+        row["ns"] = sum(map(int, times))
     final = out.split("new mass fractions:")[-1].split("species creation rates:")[0]
     x = dict((n, float(v)) for n, v in re.findall(r"^(\w+) +(\S+)", final, re.M) if n in names)
     if set(x) != set(names) or (method != "VODE" and not stats):
         raise ValueError(f"Missing diagnostics in {row}")
     if method != "VODE" and not math.isclose(row["reached"], read("Maximum Time (s):"), rel_tol=1.e-8):
         return dict(row, status="incomplete")
-    if method == "VODE":
+    if method == "VODE" and steps > 1:
+        evaluations = re.findall(r"number of f evaluations: +([0-9]+)", out)
+        if len(evaluations) != steps:
+            raise ValueError("Missing VODE evaluations")
+        row.update(calls=sum(map(int, evaluations)))
+    elif method == "VODE":
         row.update(steps=int(read("number of steps taken:")), calls=int(read("number of f evaluations:")))
     row.update(T=read("- final T ="), energy=read("- added e ="), X=x)
     valid = (all(math.isfinite(v) and v >= 0 for v in x.values())
