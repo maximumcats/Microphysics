@@ -11,11 +11,11 @@ jobs:
       fail-fast: false
       matrix:
         network: [aprox13, aprox21]
-        variant: [layout, mixed]
+        variant: [packed, mixed]
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 89d68c7d2d6f4dba9d0ae1f18f24d68cba63529b
+          ref: 6ff47d2d35140f748e081b367ef1dc093ac72ddb
       - name: Generate the reduced-precision experimental workspace
         if: matrix.variant == 'mixed'
         run: |
@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-24.04
     strategy:
       matrix:
-        ref: [89d68c7d2d6f4dba9d0ae1f18f24d68cba63529b]
+        ref: [6ff47d2d35140f748e081b367ef1dc093ac72ddb]
     steps:
       - uses: actions/checkout@v7
         with:
