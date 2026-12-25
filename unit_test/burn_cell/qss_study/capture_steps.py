@@ -1,10 +1,10 @@
-"""Instrument a disposable serial 06737ae6 header on stdin. No accelerator builds."""
+"""Instrument a disposable serial QSS header on stdin. No accelerator builds."""
 import sys
 
 s = sys.stdin.read()
 anchor = "        return std::abs(mass) < 1.e-7_rt;"
 assert s.count(anchor) == 1
-print("#include <cstdlib>\n#include <cstdio>\n" + s.replace(anchor, r'''
+capture = r'''
         // Keep active, locally admissible composition updates only. The EOS
         // or a later corrector can still reject a trial.
         if (std::abs(mass) < 1.e-7_rt && change <= qss_composition_limit() &&
@@ -20,9 +20,17 @@ print("#include <cstdlib>\n#include <cstdio>\n" + s.replace(anchor, r'''
                 auto const& g = rx[i];
                 std::fprintf(fp, " %d %.17g", g.count, g.speed);
                 for (int j = 0; j < g.count; ++j) {
-                    std::fprintf(fp, " %d %.17g %.17g", g.species_index[j], g.nu[j], g.weight[j]);
+                    std::fprintf(fp, " %d %.17g %.17g", int(g.species_index[j]), double(g.nu[j]), g.weight[j]);
                 }
             }
             std::fprintf(fp, "\n");
         }
-''' + anchor), end="")
+'''
+
+if "qss_direction_table ()" in s:
+    capture = capture.replace("auto const& g = rx[i];", """auto const& g = rx[i];
+                const auto& direction = qss_directions[g.rate];""")
+    capture = capture.replace("g.count", "direction.count")
+    capture = capture.replace("int(g.species_index[j]), double(g.nu[j])",
+                              "direction.slots[j].species - 1, direction.slots[j].nu")
+print("#include <cstdlib>\n#include <cstdio>\n" + s.replace(anchor, capture + anchor), end="")
