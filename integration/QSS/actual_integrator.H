@@ -1,6 +1,8 @@
 #ifndef actual_integrator_H
 #define actual_integrator_H
 
+#include <cstdint>
+#include <type_traits>
 #include <network.H>
 #include <actual_network.H>
 #ifdef NEW_NETWORK_IMPLEMENTATION
@@ -229,8 +231,6 @@ struct qss_direction_t {
     slot_t slots[6]{};
     int count = 0;
 
-    constexpr qss_direction_t () = default;
-
     constexpr explicit qss_direction_t (const RHS::rhs_t& r)
     {
         add(r.species_A, -r.number_A, r.exponent_A, true);
@@ -267,25 +267,39 @@ constexpr int qss_reaction_width()
     return width;
 }
 
-// Stoichiometry is identical in all cells. Keep one copy for the network
-// and refer to it by rate number after compacting the nonzero fluxes.
-constexpr auto qss_direction_table ()
+// Narrow only static metadata. Some effective reactions use fractional
+// coefficients, so prove representability for the whole network first.
+constexpr bool qss_integral_directions ()
 {
-    amrex::GpuArray<qss_direction_t, Rates::NumRates + 1> table{};
+    bool fits = true;
     amrex::constexpr_for<1, Rates::NumRates + 1>([&](auto n) {
         if constexpr (qss_has_direction<n>()) {
-            table[n] = qss_direction_t(RHS::rhs_data(n));
+            constexpr qss_direction_t direction(RHS::rhs_data(n));
+            for (int i = 0; i < direction.count; ++i) {
+                const auto nu = direction.slots[i].nu;
+                if (!(nu >= -128 && nu <= 127 && nu == static_cast<int>(nu))) {
+                    fits = false;
+                }
+            }
         }
     });
-    return table;
+    return fits;
 }
 
-inline AMREX_GPU_MANAGED auto qss_directions = qss_direction_table();
-
-// Only the relaxation weights and speed depend on the current state.
+// Each reaction has a signed molar direction nu and a sparse row of
+// relaxation weights. Projecting nu onto that row gives a rate in 1/s.
+// Include the stoichiometric magnitude for effective reactions whose
+// kinetic exponents understate how much of a species they consume.
+// A pair touches at most six species. Store only its participating slots
+// until projecting the active directions, which can become dense.
 struct qss_reaction_t {
     static constexpr int width = qss_reaction_width();
-    int rate;
+    using coefficient_t = std::conditional_t<qss_integral_directions(), std::int8_t, amrex::Real>;
+    using index_t = std::conditional_t<(NumSpec <= 256), std::uint8_t, int>;
+
+    coefficient_t nu[width];
+    index_t species_index[width];
+    std::uint8_t count = 0;
     amrex::Real weight[width];
     amrex::Real speed = 0;
 
@@ -293,9 +307,8 @@ struct qss_reaction_t {
     amrex::Real project (const amrex::Real* x) const
     {
         amrex::Real sum = 0;
-        const auto& direction = qss_directions[rate];
-        for (int i = 0; i < direction.count; ++i) {
-            sum += weight[i] * x[direction.slots[i].species - 1];
+        for (int i = 0; i < count; ++i) {
+            sum += weight[i] * x[species_index[i]];
         }
         return sum;
     }
@@ -365,13 +378,15 @@ struct qss_reaction_set_t {
                 }
                 auto& g = rx[count++];
                 constexpr qss_direction_t direction(r);
-                g.rate = n;
+                g.count = static_cast<std::uint8_t>(direction.count);
                 g.speed = 0;
                 amrex::constexpr_for<0, direction.count>([&](auto i) {
                     constexpr auto slot = direction.slots[i];
                     constexpr int j = slot.species;
                     const auto rate = slot.reactant ? -f : b;
                     const auto scale = amrex::max(amrex::Real(slot.exponent), std::abs(slot.nu));
+                    g.nu[i] = static_cast<qss_reaction_t::coefficient_t>(slot.nu);
+                    g.species_index[i] = static_cast<qss_reaction_t::index_t>(j - 1);
                     g.weight[i] = rate * scale / amrex::max(rhs_state.y(j), 1.e-40_rt);
                     g.speed += slot.nu * g.weight[i];
                     rhs[j-1] += slot.nu * (f - b);
@@ -399,10 +414,8 @@ struct qss_reaction_set_t {
             for (int j = 0; j < NumSpec; ++j) {
                 vec[i][j] = 0;
             }
-            const auto& direction = qss_directions[rx[i].rate];
-            for (int j = 0; j < direction.count; ++j) {
-                const auto& slot = direction.slots[j];
-                vec[i][slot.species - 1] = slot.nu;
+            for (int j = 0; j < rx[i].count; ++j) {
+                vec[i][rx[i].species_index[j]] = rx[i].nu[j];
             }
             active[size++] = i;
         }
