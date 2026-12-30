@@ -7,8 +7,6 @@
 #include <tfactors.H>
 #include <cmath>
 
-using namespace network_rp;
-
 inline
 void rates_init()
 {
@@ -1335,22 +1333,22 @@ void langanke(const amrex::Real btemp, const amrex::Real bden,
     const amrex::Real r     = amrex::max(6.0e0_rt, amrex::min(11.0e0_rt, std::log10(bden*ye)));
     const int jp    = amrex::min(amrex::max(2, int(t9)), 12);
     const int kp    = amrex::min(amrex::max(2, int(r)-5), 4);
-    const amrex::Real rfm   = r - rv(kp-1);
-    const amrex::Real rf0   = r - rv(kp);
-    const amrex::Real rf1   = r - rv(kp+1);
-    const amrex::Real rf2   = r - rv(kp+2);
-    const amrex::Real dfacm = rf0*rf1*rf2*rfdm(kp);
-    const amrex::Real dfac0 = rfm*rf1*rf2*rfd0(kp);
-    const amrex::Real dfac1 = rfm*rf0*rf2*rfd1(kp);
-    const amrex::Real dfac2 = rfm*rf0*rf1*rfd2(kp);
-    const amrex::Real tfm   = t9 - tv(jp-1);
-    const amrex::Real tf0   = t9 - tv(jp);
-    const amrex::Real tf1   = t9 - tv(jp+1);
-    const amrex::Real tf2   = t9 - tv(jp+2);
-    const amrex::Real tfacm = tf0*tf1*tf2*tfdm(jp);
-    const amrex::Real tfac0 = tfm*tf1*tf2*tfd0(jp);
-    const amrex::Real tfac1 = tfm*tf0*tf2*tfd1(jp);
-    const amrex::Real tfac2 = tfm*tf0*tf1*tfd2(jp);
+    const amrex::Real rfm   = r - aprox_rates().rv(kp-1);
+    const amrex::Real rf0   = r - aprox_rates().rv(kp);
+    const amrex::Real rf1   = r - aprox_rates().rv(kp+1);
+    const amrex::Real rf2   = r - aprox_rates().rv(kp+2);
+    const amrex::Real dfacm = rf0*rf1*rf2*aprox_rates().rfdm(kp);
+    const amrex::Real dfac0 = rfm*rf1*rf2*aprox_rates().rfd0(kp);
+    const amrex::Real dfac1 = rfm*rf0*rf2*aprox_rates().rfd1(kp);
+    const amrex::Real dfac2 = rfm*rf0*rf1*aprox_rates().rfd2(kp);
+    const amrex::Real tfm   = t9 - aprox_rates().tv(jp-1);
+    const amrex::Real tf0   = t9 - aprox_rates().tv(jp);
+    const amrex::Real tf1   = t9 - aprox_rates().tv(jp+1);
+    const amrex::Real tf2   = t9 - aprox_rates().tv(jp+2);
+    const amrex::Real tfacm = tf0*tf1*tf2*aprox_rates().tfdm(jp);
+    const amrex::Real tfac0 = tfm*tf1*tf2*aprox_rates().tfd0(jp);
+    const amrex::Real tfac1 = tfm*tf0*tf2*aprox_rates().tfd1(jp);
+    const amrex::Real tfac2 = tfm*tf0*tf1*aprox_rates().tfd2(jp);
 
     amrex::Array1D<amrex::Real, 1, 2> rnt;
     amrex::Array2D<amrex::Real, 1, 2, 1, 14> rne;
@@ -1358,8 +1356,8 @@ void langanke(const amrex::Real btemp, const amrex::Real bden,
     // evaluate the spline fits
     for (auto jr = 1; jr <= 2; ++jr) {
         for (auto jd = jp-1; jd <= jp+2; ++jd) {
-            rne(jr,jd) = dfacm*datn(jr,kp-1,jd) + dfac0*datn(jr,kp,jd)
-                + dfac1*datn(jr,kp+1,jd) + dfac2*datn(jr,kp+2,jd);
+            rne(jr,jd) = dfacm*aprox_rates().datn(jr,kp-1,jd) + dfac0*aprox_rates().datn(jr,kp,jd)
+                + dfac1*aprox_rates().datn(jr,kp+1,jd) + dfac2*aprox_rates().datn(jr,kp+2,jd);
         }
         rnt(jr) =  tfacm*rne(jr,jp-1) + tfac0*rne(jr,jp)
                  + tfac1*rne(jr,jp+1) + tfac2*rne(jr,jp+2);

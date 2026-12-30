@@ -26,9 +26,9 @@ inline
 void actual_network_init() {
 
 
-    if (network_rp::starlib_seed > 0) {
+    if (network_rp::starlib_seed() > 0) {
         // generate Gaussian random numbers
-        std::mt19937 generator(network_rp::starlib_seed);
+        std::mt19937 generator(network_rp::starlib_seed());
 
         // normal distribution centered on 0 with a width of 1
         std::normal_distribution rn(0.0, 1.0);

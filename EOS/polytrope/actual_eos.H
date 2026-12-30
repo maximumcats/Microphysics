@@ -41,7 +41,7 @@ void actual_eos_init ()
     // 1: Non-relativistic, fully degenerate electron gas
     // 2: Relativistic, fully degenerate electron gas
 
-    if (eos_rp::polytrope_type > 0) {
+        if (eos_rp::polytrope_type() > 0) {
         mu_e = eos_rp::polytrope_mu_e;
         polytrope = eos_rp::polytrope_type;
 
@@ -59,7 +59,7 @@ void actual_eos_init ()
             amrex::Error("EOS: Polytrope type currently not defined");
         }
     }
-    else if (eos_rp::polytrope_gamma > 0.0_rt && eos_rp::polytrope_K > 0.0_rt) {
+        else if (eos_rp::polytrope_gamma() > 0.0_rt && eos_rp::polytrope_K() > 0.0_rt) {
         gamma_const = eos_rp::polytrope_gamma;
         K_const     = eos_rp::polytrope_K;
         mu_e        = 2.0_rt; // This will not be used
@@ -99,10 +99,10 @@ inline
 void eos_get_polytrope_parameters (int& polytrope_out, amrex::Real& gamma_out, amrex::Real& K_out, amrex::Real& mu_e_out)
 {
 
-    polytrope_out = polytrope;
-    gamma_out     = gamma_const;
-    K_out         = K_const;
-    mu_e_out      = mu_e;
+    polytrope_out = polytrope_data().polytrope;
+    gamma_out     = polytrope_data().gamma_const;
+    K_out         = polytrope_data().K_const;
+    mu_e_out      = polytrope_data().mu_e;
 
 }
 
@@ -169,8 +169,8 @@ void actual_eos (I input, T& state)
 
         // Solve for the pressure and energy:
 
-        pres = enth * dens * gm1 / gamma_const;
-        eint = enth / gamma_const;
+        pres = enth * dens * poly.gm1 / poly.gamma_const;
+        eint = enth / poly.gamma_const;
 
         break;
 
@@ -180,9 +180,9 @@ void actual_eos (I input, T& state)
 
         // Solve for the pressure, energy and enthalpy:
 
-        pres = K_const * std::pow(dens, gamma_const);
-        enth = pres / dens * gamma_const / gm1;
-        eint = enth / gamma_const;
+        pres = poly.K_const * std::pow(dens, poly.gamma_const);
+        enth = pres / dens * poly.gamma_const / poly.gm1;
+        eint = enth / poly.gamma_const;
 
         break;
 
@@ -192,9 +192,9 @@ void actual_eos (I input, T& state)
 
         // Solve for the density, energy and enthalpy:
 
-        dens = std::pow(pres / K_const, 1.0_rt / gamma_const);
-        enth = pres / dens * gamma_const / gm1;
-        eint = enth / gamma_const;
+        dens = std::pow(pres / poly.K_const, 1.0_rt / poly.gamma_const);
+        enth = pres / dens * poly.gamma_const / poly.gm1;
+        eint = enth / poly.gamma_const;
 
         break;
 
@@ -204,8 +204,8 @@ void actual_eos (I input, T& state)
 
         // Solve for the enthalpy and energy:
 
-        enth = (pres / dens) * gamma_const / gm1;
-        eint = enth / gamma_const;
+        enth = (pres / dens) * poly.gamma_const / poly.gm1;
+        eint = enth / poly.gamma_const;
 
         break;
 
@@ -215,8 +215,8 @@ void actual_eos (I input, T& state)
 
         // Solve for the pressure and enthalpy:
 
-        pres = K_const * std::pow(dens, gamma_const);
-        enth = eint * gamma_const;
+        pres = poly.K_const * std::pow(dens, poly.gamma_const);
+        enth = eint * poly.gamma_const;
 
         break;
 
@@ -226,9 +226,9 @@ void actual_eos (I input, T& state)
 
         // Solve for the density, energy and enthalpy:
 
-        dens = std::pow(pres / K_const, 1.0_rt / gamma_const);
-        enth = pres / dens * gamma_const / gm1;
-        eint = enth / gamma_const;
+        dens = std::pow(pres / poly.K_const, 1.0_rt / poly.gamma_const);
+        enth = pres / dens * poly.gamma_const / poly.gm1;
+        eint = enth / poly.gamma_const;
 
         break;
 
@@ -238,8 +238,8 @@ void actual_eos (I input, T& state)
 
         // Solve for the density and energy:
 
-        dens = std::pow(pres / K_const, 1.0_rt / gamma_const);
-        eint = (pres / dens) * 1.0_rt / gm1;
+        dens = std::pow(pres / poly.K_const, 1.0_rt / poly.gamma_const);
+        eint = (pres / dens) * 1.0_rt / poly.gm1;
 
         break;
 
@@ -249,9 +249,9 @@ void actual_eos (I input, T& state)
 
         // Solve for the density, energy and pressure:
 
-        eint = enth / gamma_const;
-        dens = std::pow(gm1 / gamma_const * enth / K_const, 1.0_rt / gm1);
-        pres = gm1 * dens * eint;
+        eint = enth / poly.gamma_const;
+        dens = std::pow(poly.gm1 / poly.gamma_const * enth / poly.K_const, 1.0_rt / poly.gm1);
+        pres = poly.gm1 * dens * eint;
 
         break;
 
@@ -287,7 +287,7 @@ void actual_eos (I input, T& state)
     // Compute the thermodynamic derivatives and specific heats
     if constexpr (has_pressure<T>) {
         state.dpdT = 0.0_rt;
-        state.dpdr = gamma_const * pres / dens;
+        state.dpdr = poly.gamma_const * pres / dens;
     }
     if constexpr (has_energy<T>) {
         state.dedT = 0.0_rt;
@@ -299,21 +299,21 @@ void actual_eos (I input, T& state)
     }
     if constexpr (has_enthalpy<T>) {
         state.dhdT = 0.0_rt;
-        state.dhdr = state.dedr + gm1 * pres / (dens * dens);
+        state.dhdr = state.dedr + poly.gm1 * pres / (dens * dens);
     }
 
     if constexpr (has_pressure<T>) {
         state.dpde = 0.0_rt;
-        state.dpdr_e = gamma_const * pres / dens;
+        state.dpdr_e = poly.gamma_const * pres / dens;
     }
 
     if constexpr (has_energy<T>) {
         state.cv = state.dedT;
     }
     if constexpr (has_pressure<T> && has_energy<T>) {
-        state.cp = gamma_const * state.cv;
+        state.cp = poly.gamma_const * state.cv;
 
-        state.gam1 = gamma_const;
+        state.gam1 = poly.gamma_const;
     }
 
     // Compute dpdX, dedX, dhdX.
@@ -334,7 +334,7 @@ void actual_eos (I input, T& state)
 
     // sound speed
     if constexpr (has_pressure<T> && has_energy<T>) {
-        state.cs = std::sqrt(gamma_const * pres / dens);
+        state.cs = std::sqrt(poly.gamma_const * pres / dens);
     }
 }
 

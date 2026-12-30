@@ -31,17 +31,17 @@ void actual_eos_init ()
 
     int idx;
 
-    idx = network_spec_index(eos_rp::species_a_name);
+        idx = network_spec_index(eos_rp::species_a_name());
     if (idx >= 0) {
         gammas[idx] = eos_rp::species_a_gamma;
     }
 
-    idx = network_spec_index(eos_rp::species_b_name);
+        idx = network_spec_index(eos_rp::species_b_name());
     if (idx >= 0) {
         gammas[idx] = eos_rp::species_b_gamma;
     }
 
-    idx = network_spec_index(eos_rp::species_c_name);
+        idx = network_spec_index(eos_rp::species_c_name());
     if (idx >= 0) {
         gammas[idx] = eos_rp::species_c_gamma;
     }
@@ -81,8 +81,8 @@ void actual_eos (I input, T& state)
     amrex::Real sumY_gm1 = 0.0_rt;
     amrex::Real sumYg_gm1 = 0.0_rt;
     for (int n = 0; n < NumSpec; ++n) {
-        sumY_gm1 = sumY_gm1 + state.xn[n] * aion_inv[n] / (gammas[n] - 1.0_rt);
-        sumYg_gm1 = sumYg_gm1 + state.xn[n] * gammas[n] * aion_inv[n] / (gammas[n] - 1.0_rt);
+        sumY_gm1 = sumY_gm1 + state.xn[n] * aion_inv[n] / (multigamma_data().gammas[n] - 1.0_rt);
+        sumYg_gm1 = sumYg_gm1 + state.xn[n] * multigamma_data().gammas[n] * aion_inv[n] / (multigamma_data().gammas[n] - 1.0_rt);
     }
 
     //-------------------------------------------------------------------------

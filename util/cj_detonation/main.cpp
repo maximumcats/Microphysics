@@ -18,8 +18,6 @@ using namespace amrex;
 #include <actual_rhs.H>
 #endif
 
-using namespace unit_test_rp;
-
 int main(int argc, char *argv[]) {
 
   amrex::Initialize(argc, argv);
@@ -47,9 +45,9 @@ int main(int argc, char *argv[]) {
   eos_state_fuel.rho = 1.e7_rt;
   eos_state_fuel.T = 1.e8_rt;
   for (int n = 0; n < NumSpec; n++) {
-      eos_state_fuel.xn[n] = cj_rp::smallx;
+      eos_state_fuel.xn[n] = cj_rp::smallx();
   }
-  eos_state_fuel.xn[0] = 1.0_rt - (NumSpec - 1) * cj_rp::smallx;
+  eos_state_fuel.xn[0] = 1.0_rt - (NumSpec - 1) * cj_rp::smallx();
 
   eos(eos_input_rt, eos_state_fuel);
 
@@ -58,9 +56,9 @@ int main(int argc, char *argv[]) {
 
   eos_t eos_state_ash = eos_state_fuel;
   for (int n = 0; n < NumSpec; n++) {
-      eos_state_ash.xn[n] = cj_rp::smallx;
+      eos_state_ash.xn[n] = cj_rp::smallx();
   }
-  eos_state_ash.xn[NumSpec-1] = 1.0_rt - (NumSpec - 1) * cj_rp::smallx;
+  eos_state_ash.xn[NumSpec-1] = 1.0_rt - (NumSpec - 1) * cj_rp::smallx();
 
   // get the q value -- we need the change in molar fractions
   Array1D<Real, 1, NumSpec> dymol;

@@ -17,7 +17,7 @@ void actual_eos_init ()
 {
 
     // constant ratio of specific heats
-    if (eos_rp::eos_gamma > 0.e0_rt) {
+        if (eos_rp::eos_gamma() > 0.e0_rt) {
         gamma_const = eos_rp::eos_gamma;
     } else {
         gamma_const = 5.0_rt / 3.0_rt;
@@ -68,17 +68,17 @@ void actual_eos (I input, T& state)
     {
 
         // dens, temp and xmass are inputs
-        amrex::Real cv = R / (state.mu * (gamma_const - 1.0_rt));
+        amrex::Real cv = R / (state.mu * (breakout_data().gamma_const - 1.0_rt));
         amrex::Real e = cv * state.T;
         if constexpr (has_energy<T>) {
             state.cv = cv;
             state.e = e;
         }
         if constexpr (has_pressure<T>) {
-            state.p = (gamma_const - 1.0_rt) * state.rho * e;
+            state.p = (breakout_data().gamma_const - 1.0_rt) * state.rho * e;
         }
         if constexpr (has_pressure<T> && has_energy<T>) {
-            state.gam1 = gamma_const;
+            state.gam1 = breakout_data().gamma_const;
         }
 
         break;
@@ -109,8 +109,8 @@ void actual_eos (I input, T& state)
             amrex::Real poverrho = state.p / state.rho;
             state.T = poverrho * state.mu * (1.0_rt / R);
             if constexpr (has_energy<T>) {
-                state.e = poverrho * (1.0_rt / (gamma_const - 1.0_rt));
-                state.gam1 = gamma_const;
+                state.e = poverrho * (1.0_rt / (breakout_data().gamma_const - 1.0_rt));
+                state.gam1 = breakout_data().gamma_const;
             }
         }
 
@@ -121,18 +121,18 @@ void actual_eos (I input, T& state)
         // dens, energy, and xmass are inputs
 
         if constexpr (has_energy<T>) {
-            amrex::Real poverrho = (gamma_const - 1.0_rt) * state.e;
+            amrex::Real poverrho = (breakout_data().gamma_const - 1.0_rt) * state.e;
             state.T = poverrho * state.mu * (1.0_rt / R);
 
             if constexpr (has_pressure<T>) {
                 state.p = poverrho * state.rho;
-                state.gam1 = gamma_const;
+                state.gam1 = breakout_data().gamma_const;
 
                 // sound speed
-                state.cs = std::sqrt(gamma_const * poverrho);
+                state.cs = std::sqrt(breakout_data().gamma_const * poverrho);
 
                 state.dpdr_e = poverrho;
-                state.dpde = (gamma_const - 1.0_rt) * state.rho;
+                state.dpde = (breakout_data().gamma_const - 1.0_rt) * state.rho;
             }
         }
 

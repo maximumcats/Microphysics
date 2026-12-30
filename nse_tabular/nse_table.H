@@ -21,8 +21,6 @@
 
 
 using namespace amrex::literals;
-using namespace network_rp;
-
 ///
 /// given a rho, T, and Ye index, return the 1-d index into the NSE table arrays
 ///
@@ -780,17 +778,17 @@ void nse_interp(nse_table_t& nse_state, bool skip_X_fill=false) {
         yet = amrex::Clamp(yet, yemin, yemax);
     }
 
-    if (nse_table_interp_linear) {
+    if (network_rp::nse_table_interp_linear()) {
 
         int ir1 = nse_get_logrho_index(rholog);
         int it1 = nse_get_logT_index(tlog);
         int ic1 = nse_get_ye_index(yet);
 
-        nse_state.abar = trilinear(ir1, it1, ic1, rholog, tlog, yet, abartab);
-        nse_state.bea = trilinear(ir1, it1, ic1, rholog, tlog, yet, beatab);
-        nse_state.dyedt = trilinear(ir1, it1, ic1, rholog, tlog, yet, dyedttab);
-        nse_state.dbeadt = trilinear(ir1, it1, ic1, rholog, tlog, yet, dbeadttab);
-        nse_state.e_nu = trilinear(ir1, it1, ic1, rholog, tlog, yet, enutab);
+        nse_state.abar = trilinear(ir1, it1, ic1, rholog, tlog, yet, nse_table::get().abartab);
+        nse_state.bea = trilinear(ir1, it1, ic1, rholog, tlog, yet, nse_table::get().beatab);
+        nse_state.dyedt = trilinear(ir1, it1, ic1, rholog, tlog, yet, nse_table::get().dyedttab);
+        nse_state.dbeadt = trilinear(ir1, it1, ic1, rholog, tlog, yet, nse_table::get().dbeadttab);
+        nse_state.e_nu = trilinear(ir1, it1, ic1, rholog, tlog, yet, nse_table::get().enutab);
 
         // massfractab is 2-d, so we wrap the access in a lambda already
         // indexing the component
@@ -798,7 +796,7 @@ void nse_interp(nse_table_t& nse_state, bool skip_X_fill=false) {
         if (! skip_X_fill) {
             for (int n = 1; n <= NumSpec; n++) {
                 amrex::Real _X = trilinear(ir1, it1, ic1, rholog, tlog, yet,
-                                    [=] (const int i) {return massfractab(n, i);});
+                                    [=] (const int i) {return nse_table::get().massfractab(n, i);});
                 nse_state.X[n-1] = amrex::Clamp(_X, 0.0_rt, 1.0_rt);
             }
         }
@@ -816,11 +814,11 @@ void nse_interp(nse_table_t& nse_state, bool skip_X_fill=false) {
         int it0 = nse_get_logT_index(tlog);
         int ic0 = nse_get_ye_index(yet);
 
-        nse_state.abar = tricubic(ir0, it0, ic0, rholog, tlog, yet, abartab);
-        nse_state.bea = tricubic(ir0, it0, ic0, rholog, tlog, yet, beatab);
-        nse_state.dyedt = tricubic(ir0, it0, ic0, rholog, tlog, yet, dyedttab);
-        nse_state.dbeadt = tricubic(ir0, it0, ic0, rholog, tlog, yet, dbeadttab);
-        nse_state.e_nu = tricubic(ir0, it0, ic0, rholog, tlog, yet, enutab);
+        nse_state.abar = tricubic(ir0, it0, ic0, rholog, tlog, yet, nse_table::get().abartab);
+        nse_state.bea = tricubic(ir0, it0, ic0, rholog, tlog, yet, nse_table::get().beatab);
+        nse_state.dyedt = tricubic(ir0, it0, ic0, rholog, tlog, yet, nse_table::get().dyedttab);
+        nse_state.dbeadt = tricubic(ir0, it0, ic0, rholog, tlog, yet, nse_table::get().dbeadttab);
+        nse_state.e_nu = tricubic(ir0, it0, ic0, rholog, tlog, yet, nse_table::get().enutab);
 
         // massfractab is 2-d, so we wrap the access in a lambda already
         // indexing the component
@@ -828,13 +826,13 @@ void nse_interp(nse_table_t& nse_state, bool skip_X_fill=false) {
         if (! skip_X_fill) {
             for (int n = 1; n <= NumSpec; n++) {
                 amrex::Real _X{};
-                if (network_rp::nse_force_linear_interp_species) {
+                if (network_rp::nse_force_linear_interp_species()) {
                     _X = trilinear(ir0, it0, ic0, rholog, tlog, yet,
-                                   [=] (const int i) {return massfractab(n, i);});
+                                   [=] (const int i) {return nse_table::get().massfractab(n, i);});
 
                 } else {
                     _X = tricubic(ir0, it0, ic0, rholog, tlog, yet,
-                                  [=] (const int i) {return massfractab(n, i);});
+                                  [=] (const int i) {return nse_table::get().massfractab(n, i);});
                 }
                 nse_state.X[n-1] = amrex::Clamp(_X, 0.0_rt, 1.0_rt);
             }
@@ -887,7 +885,7 @@ nse_interp_dT(const amrex::Real temp, const amrex::Real rho, const amrex::Real y
     int it0 = nse_get_logT_index(tlog);
     int ic0 = nse_get_ye_index(yet);
 
-    if (nse_table_interp_linear) {
+    if (network_rp::nse_table_interp_linear()) {
 
         // note: this is returning the derivative wrt log10(T), so we need to
         // convert to d/dT
@@ -953,7 +951,7 @@ nse_interp_drho(const amrex::Real temp, const amrex::Real rho, const amrex::Real
     int it0 = nse_get_logT_index(tlog);
     int ic0 = nse_get_ye_index(yet);
 
-    if (nse_table_interp_linear) {
+    if (network_rp::nse_table_interp_linear()) {
 
         // note: this is returning the derivative wrt log10(rho), so we need to
         // convert to d/drho

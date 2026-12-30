@@ -20,8 +20,6 @@ using namespace amrex;
 #include <cmath>
 #include <unit_test.H>
 
-using namespace unit_test_rp;
-
 int main (int argc, char* argv[])
 {
     amrex::Initialize(argc, argv);
@@ -124,8 +122,8 @@ void main_main ()
     Real dlogT   = 0.0e0_rt;
 
     if (n_cell > 1) {
-        dlogrho = (std::log10(dens_max) - std::log10(dens_min))/(n_cell - 1);
-        dlogT   = (std::log10(temp_max) - std::log10(temp_min))/(n_cell - 1);
+        dlogrho = (std::log10(unit_test_rp::dens_max()) - std::log10(unit_test_rp::dens_min()))/(n_cell - 1);
+        dlogT   = (std::log10(unit_test_rp::temp_max()) - std::log10(unit_test_rp::temp_min()))/(n_cell - 1);
     }
 
     init_t comp_data = setup_composition(n_cell);
@@ -150,9 +148,9 @@ void main_main ()
 
     if (is_input_valid(eos_input_sh)) {
         test_eos_t<eos_extra_t> state_check;
-        get_xn(0, comp_data, state_check.xn, uniform_xn);
-        state_check.rho = dens_min;
-        state_check.T = temp_min;
+        get_xn(0, comp_data, state_check.xn, unit_test_rp::uniform_xn());
+        state_check.rho = unit_test_rp::dens_min();
+        state_check.T = unit_test_rp::temp_min();
         eos(eos_input_rt, state_check);
         AMREX_ALWAYS_ASSERT(state_check.converged);
 
